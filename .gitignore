@@ -1,0 +1,11 @@
+# secrets: NEVER commit these (the key is pasted into the app, or stored as a GitHub secret)
+_private/
+saints-*.json
+service-account*.json
+*-sa.json
+.env
+.env.*
+
+node_modules/
+.DS_Store
+*.log

@@ -1,0 +1,13 @@
+{
+  "name": "saintsapp",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SaintsApp PWA: organizing the dressing of the saints' relics (Coptic church).",
+  "scripts": {
+    "test": "node --test",
+    "serve": "node scripts/serve.mjs",
+    "icons": "python3 scripts/make-icons.py",
+    "notify:dry": "node scripts/notify.mjs --dry"
+  }
+}
