@@ -18,12 +18,12 @@ const ROUTES = [
   [/^#\/saint\/([^/]+)$/, saint, "saints"],
   [/^#\/distribute\/([^/]+)$/, distribute, "plan"],
   [/^#\/plan$/, plan, "plan"],
-  [/^#\/people$/, peopleList, "plan"],
-  [/^#\/person\/([^/]+)$/, personPage, "plan"],
+  [/^#\/people$/, peopleList, "people"],
+  [/^#\/person\/([^/]+)$/, personPage, "people"],
   [/^#\/stock$/, stock, "stock"],
   [/^#\/settings$/, settings, "settings"],
 ];
-const TABS = [["home", "#/", "🏠", "الرئيسية"], ["saints", "#/saints", "⛪", "القديسين"], ["plan", "#/plan", "🗓", "الخطة"], ["stock", "#/stock", "📦", "المخزون"], ["settings", "#/settings", "⚙️", "الإعدادات"]];
+const TABS = [["home", "#/", "🏠", "الرئيسية"], ["saints", "#/saints", "⛪", "القديسين"], ["people", "#/people", "👥", "الأشخاص"], ["plan", "#/plan", "🗓", "الخطة"], ["stock", "#/stock", "📦", "المخزون"], ["settings", "#/settings", "⚙️", "الإعدادات"]];
 
 const viewEl = document.getElementById("view");
 const tabsEl = document.getElementById("tabs");

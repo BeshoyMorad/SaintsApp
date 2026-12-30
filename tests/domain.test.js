@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { gregorianToCoptic, copticToGregorian, formatCoptic } from "../docs/js/coptic.js";
 import { occurrencesBetween, nextFeastBySaint, relativeDays } from "../docs/js/dates.js";
-import { proposeAllocation } from "../docs/js/allocation.js";
+import { rankQueue } from "../docs/js/allocation.js";
 import { suitsOrdered, amountDue, balance, paymentState } from "../docs/js/payments.js";
 import { normalizeArabic } from "../docs/js/arabic.js";
 import { validateFeastDay, validateName } from "../docs/js/validate.js";
@@ -37,17 +37,19 @@ test("relativeDays", () => {
   assert.equal(relativeDays(12), "بعد 12 يومًا");
 });
 
-const cand = (id, person, at, qty) => ({ reservationId: id, personId: person, createdAt: at, qty });
-test("allocation: fewest received first, then earliest", () => {
-  const out = proposeAllocation([cand("r1", "p1", "1", 1), cand("r2", "p2", "2", 1), cand("r3", "p3", "3", 1)], new Map([["p1", 1]]), 2);
-  assert.deepEqual(out.map((x) => x.personId), ["p2", "p3"]);
+const cand = (id, person, at) => ({ reservationId: id, personId: person, createdAt: at });
+test("turn: never received first, then the one who received longest ago", () => {
+  const last = new Map([["p1", "2026-11-20|a"], ["p2", "2026-01-05|a"]]);
+  const out = rankQueue([cand("r1", "p1", "1"), cand("r2", "p2", "2"), cand("r3", "p3", "3")], last);
+  assert.deepEqual(out.map((x) => x.personId), ["p3", "p2", "p1"]);
 });
-test("allocation: person with 2 reservations gets one, then someone with none", () => {
-  const out = proposeAllocation([cand("r1", "p1", "1", 2), cand("r2", "p2", "2", 1)], new Map(), 3);
-  assert.deepEqual(out.map((x) => x.personId), ["p1", "p2", "p1"]);
+test("turn: ties go to the earliest reservation, then the given order", () => {
+  const out = rankQueue([cand("r1", "p1", "2"), cand("r2", "p2", "1"), cand("r3", "p3", "1")], new Map());
+  assert.deepEqual(out.map((x) => x.personId), ["p2", "p3", "p1"]);
 });
-test("allocation: demand runs out", () => {
-  assert.equal(proposeAllocation([cand("r1", "p1", "1", 1)], new Map(), 5).length, 1);
+test("turn: same day, the later recorded one waits longer", () => {
+  const out = rankQueue([cand("r1", "p1", "1"), cand("r2", "p2", "2")], new Map([["p1", "2026-05-01|z"], ["p2", "2026-05-01|a"]]));
+  assert.deepEqual(out.map((x) => x.personId), ["p2", "p1"]);
 });
 
 test("payments", () => {

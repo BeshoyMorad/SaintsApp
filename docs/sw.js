@@ -1,5 +1,5 @@
 /* Service worker: offline app shell + reminders (periodic sync and notification taps). */
-const CACHE = "saintsapp-v2.2.0"; // bump with every change to the app files so phones fetch the new version
+const CACHE = "saintsapp-v2.3.0"; // bump with every change to the app files so phones fetch the new version
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./css/app.css", "./config.js",
   "./js/app.js", "./js/ui.js", "./js/runtime.js", "./js/store.js", "./js/ops.js", "./js/sync.js", "./js/appsscript.js",

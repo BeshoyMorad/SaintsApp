@@ -25,7 +25,7 @@ export function peopleList({ store }) {
   const totalOwed = [...totals.values()].reduce((n, t) => n + t.remaining, 0);
   return h(
     "div",
-    pageHead("الأشخاص", "#/plan"),
+    pageHead("الأشخاص", null),
     h("div.card.flat", h("div.kv", h("span", "إجمالي المتبقي من المدفوعات"), h("b", money(totalOwed)))),
     h("input.search", { type: "search", placeholder: "ابحث بالاسم أو التليفون", value: state.q, oninput: (e) => { state.q = e.target.value; draw(); } }),
     h("div.chips", h("button.chip" + (state.owes ? ".on" : ""), { onclick: (e) => { state.owes = !state.owes; e.currentTarget.classList.toggle("on", state.owes); draw(); } }, "عليهم مبالغ فقط")),

@@ -1,28 +1,22 @@
-// Fair allocation of suits to a saint's waiting queue (pure).
-// Rule: whoever received the fewest suits so far (history + this plan) goes first; ties go to the earliest
-// reservation, then to the given order. Priority is re-evaluated after every suit.
+// Who gets the next suit (pure). One suit is handed out at a time.
+// Rule: whoever received a suit the longest time ago goes first. Someone who never received one goes before
+// everybody; ties (same last date, or nobody received yet) go to the earliest reservation, then the given order.
 
 /**
- * @param candidates [{reservationId, personId, createdAt, qty}]
- * @param received Map(personId -> suits received in the past)
- * @param slots how many suits are available
- * @returns [{reservationId, personId}] one entry per suit, in hand-out order
+ * @param candidates [{reservationId, personId, createdAt}] the waiting reservations of one saint
+ * @param lastReceived Map(personId -> sortable "last received" key, e.g. "2026-11-20|..."); missing = never
+ * @returns the same candidates, first in line first
  */
-export function proposeAllocation(candidates, received, slots) {
-  const remaining = new Map(candidates.map((c) => [c.reservationId, c.qty]));
-  const planned = new Map();
-  const score = (p) => (received.get(p) ?? 0) + (planned.get(p) ?? 0);
-  const out = [];
-  while (out.length < slots) {
-    let best = null;
-    for (const c of candidates) {
-      if ((remaining.get(c.reservationId) ?? 0) <= 0) continue;
-      if (best === null || score(c.personId) < score(best.personId) || (score(c.personId) === score(best.personId) && c.createdAt < best.createdAt)) best = c;
-    }
-    if (best === null) break;
-    out.push({ reservationId: best.reservationId, personId: best.personId });
-    remaining.set(best.reservationId, remaining.get(best.reservationId) - 1);
-    planned.set(best.personId, (planned.get(best.personId) ?? 0) + 1);
-  }
-  return out;
+export function rankQueue(candidates, lastReceived) {
+  const key = (c) => lastReceived.get(c.personId) ?? "";
+  return candidates
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => {
+      const ka = key(a.c);
+      const kb = key(b.c);
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      if (a.c.createdAt !== b.c.createdAt) return a.c.createdAt < b.c.createdAt ? -1 : 1;
+      return a.i - b.i;
+    })
+    .map((x) => x.c);
 }

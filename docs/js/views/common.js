@@ -1,3 +1,4 @@
+import { normalizeArabic } from "../arabic.js";
 // Shared view helpers.
 import { h } from "../ui.js";
 import { WEEKDAYS, formatCoptic, formatGregorian } from "../coptic.js";
@@ -48,3 +49,37 @@ export function seg(options, current, onPick) {
 
 export const money = (n) => `${n.toLocaleString("en-US")} ج`;
 export const empty = (msg) => h("div.empty", msg);
+
+/** "اليوم" / "من 12 يوم" for a YYYY-MM-DD date (local days). */
+export function daysSinceLabel(dateStr) {
+  const [y, m, d] = String(dateStr).split("-").map(Number);
+  if (!y) return "—";
+  const n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(y, m - 1, d).getTime()) / 864e5);
+  if (n <= 0) return "النهارده";
+  if (n === 1) return "من يوم";
+  if (n < 31) return `من ${n} يوم`;
+  if (n < 365) return `من ${Math.round(n / 30)} شهر`;
+  return `من ${(n / 365).toFixed(1).replace(".0", "")} سنة`;
+}
+
+/**
+ * Person chooser for small screens: a search box and a scrollable list of names (tap to choose), plus
+ * "add new" when the typed name is not in the list. onPick(person | {name}) gets an existing person or {name} for a new one.
+ */
+export function personPicker(people, { onPick, selectedId = null, exclude = [] }) {
+  const q = h("input.search", { type: "search", placeholder: "ابحث بالاسم أو التليفون", autocomplete: "off" });
+  const list = h("div.picker-list", { role: "listbox" });
+  const draw = () => {
+    const t = normalizeArabic(q.value.trim());
+    const rows = people.filter((p) => !exclude.includes(p.id) && (!t || normalizeArabic(p.name).includes(t) || (p.phone ?? "").includes(q.value.trim())));
+    const exact = people.some((p) => normalizeArabic(p.name) === t);
+    list.replaceChildren(
+      ...(q.value.trim() && !exact ? [h("button.row-item.new", { type: "button", onclick: () => onPick({ name: q.value.trim() }) }, h("div.num.gold", "+"), h("div.grow", h("div.t", `إضافة «${q.value.trim()}» كشخص جديد`)))] : []),
+      ...rows.map((p) => h("button.row-item" + (p.id === selectedId ? ".sel" : ""), { type: "button", role: "option", onclick: () => onPick(p) }, h("div.num", p.name.trim().charAt(0)), h("div.grow", h("div.t", p.name), p.phone ? h("div.s", { dir: "ltr", style: { textAlign: "start" } }, p.phone) : null), p.id === selectedId ? h("span", "✓") : null)),
+      ...(rows.length || q.value.trim() ? [] : [h("div.empty", "مفيش أشخاص لسه. اكتب اسم لإضافته.")]),
+    );
+  };
+  q.addEventListener("input", draw);
+  draw();
+  return h("div.picker", q, list);
+}

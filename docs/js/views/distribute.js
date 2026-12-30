@@ -1,52 +1,50 @@
 import { h, toast, confirmBox } from "../ui.js";
-import { proposeAllocation } from "../allocation.js";
-import { confirmDistribution, getSaint, getSettings, listQueue, receivedByPerson } from "../ops.js";
-import { go, pageHead, seg, stepper, empty } from "./common.js";
+import { confirmDistribution, getSaint, getSettings, listQueueByTurn } from "../ops.js";
+import { go, pageHead, seg, empty, daysSinceLabel } from "./common.js";
 
-// Distribution plan state lives outside the render so a sync that re-renders the page does not reset it.
+// One suit per distribution. The first person in turn (received longest ago) is proposed; the person can pick another.
+// State lives outside the render so a sync that re-renders the page does not reset it.
 let plan = null;
 
 export default function distribute({ store, params, rerender }) {
   const s = getSaint(store, params.id);
   if (!s) return h("div", pageHead("توزيع", "#/saints"), empty("القديس ده مش موجود"));
-  const queue = listQueue(store, s.id);
-  const total = queue.reduce((n, r) => n + r.qty, 0);
+  const queue = listQueueByTurn(store, s.id);
   const st = getSettings(store);
   const extTotal = s.ext_burgundy + s.ext_white;
-  if (!plan || plan.saintId !== s.id) {
-    const k = Math.max(1, Math.min(total, extTotal || st.internal_burgundy + st.internal_white || 1));
-    plan = { saintId: s.id, k, excluded: new Set(), colors: new Map(), deductExternal: extTotal > 0, deductInternal: extTotal === 0 && st.internal_burgundy + st.internal_white > 0 };
-  }
+  const intTotal = st.internal_burgundy + st.internal_white;
+  if (!plan || plan.saintId !== s.id) plan = { saintId: s.id, pick: null, color: "burgundy", deductExternal: extTotal > 0, deductInternal: extTotal === 0 && intTotal > 0 };
   const back = `#/saint/${s.id}`;
-  if (!total) return h("div", pageHead(`توزيع · ${s.name}`, back), empty("مفيش حجوزات منتظرة للقديس ده"));
+  if (!queue.length) return h("div", pageHead(`توزيع · ${s.name}`, back), empty("مفيش حجوزات منتظرة للقديس ده"));
 
-  const received = receivedByPerson(store);
-  const candidates = queue.filter((r) => !plan.excluded.has(r.person_id)).map((r) => ({ reservationId: r.id, personId: r.person_id, createdAt: r.created_at, qty: r.qty }));
-  const slots = proposeAllocation(candidates, received, plan.k);
-  const names = new Map(queue.map((r) => [r.id, r.person_name]));
-  const colorOf = (i) => plan.colors.get(i) ?? "burgundy";
-  const counts = { burgundy: 0, white: 0 };
-  slots.forEach((_, i) => counts[colorOf(i)]++);
-
+  const chosen = queue.find((r) => r.id === plan.pick) ?? queue[0];
+  const isFirst = chosen.id === queue[0].id;
+  const color = plan.color;
   const warn = [];
-  if (plan.deductExternal && (counts.burgundy > s.ext_burgundy || counts.white > s.ext_white)) warn.push("العدد المطلوب أكبر من المخزون الخارجي (هيتخصم لحد الصفر).");
-  if (plan.deductInternal && (counts.burgundy > st.internal_burgundy || counts.white > st.internal_white)) warn.push("العدد المطلوب أكبر من المخزون الداخلي (هيتخصم لحد الصفر).");
+  if (plan.deductExternal && (color === "burgundy" ? s.ext_burgundy : s.ext_white) < 1) warn.push("مفيش من اللون ده في المخزون الخارجي (هيفضل صفر).");
+  if (plan.deductInternal && (color === "burgundy" ? st.internal_burgundy : st.internal_white) < 1) warn.push("مفيش من اللون ده في المخزون الداخلي (هيفضل صفر).");
+  const lastText = (r) => (r.lastDate ? `آخر استلام: ${daysSinceLabel(r.lastDate)}` : "لم يستلم من قبل");
 
   return h(
     "div",
     pageHead(`توزيع · ${s.name}`, back),
-    h("div.card", h("div.row.between", h("div", h("div.t", "عدد الكسوات المتاحة اليوم"), h("div.s", `${total} محجوزة · خارجي ${extTotal} · داخلي ${st.internal_burgundy + st.internal_white}`)), stepper(plan.k, { min: 1, max: Math.max(1, total), onChange: (n) => { plan.k = n; plan.colors.clear(); rerender(); } }))),
-    h("div.section-title", h("span", "الترتيب المقترح (الأقل استلامًا أولًا)")),
+    h("div.section-title", h("span", "الدور على")),
     h(
-      "div.card",
-      slots.length
-        ? slots.map((slot, i) =>
-            h("div.slot", h("div.num", i + 1), h("div.grow", h("div.t", names.get(slot.reservationId)), h("div.s", `استلم قبل كده: ${received.get(slot.personId) ?? 0}`)), seg([["burgundy", "نبيتي"], ["white", "أبيض"]], colorOf(i), (c) => { plan.colors.set(i, c); rerender(); }), h("button.icon-btn", { "aria-label": "استبعاد", title: "استبعاد من الدور ده", onclick: () => { plan.excluded.add(slot.personId); plan.colors.clear(); rerender(); } }, "✕")),
-          )
-        : empty("مفيش حد في الدور"),
+      "div.card.turn",
+      h("div.turn-name", chosen.person_name),
+      h("div.s", `${lastText(chosen)} · محجوز ${chosen.qty} كسوة`),
+      !isFirst && h("div.row.between", { style: { marginTop: "8px" } }, h("span.badge.warn", "اختيار يدوي"), h("button.btn.sm.ghost", { onclick: () => { plan.pick = null; rerender(); } }, "رجوع للترتيب")),
     ),
-    plan.excluded.size > 0 &&
-      h("div.card.flat", h("div.row.between", h("span.s", `${plan.excluded.size} مستبعد من الدور ده`), h("button.btn.sm.ghost", { onclick: () => { plan.excluded.clear(); rerender(); } }, "إرجاعهم"))),
+    h("div.card", h("div.row.between", h("div.t", "لون الكسوة"), seg([["burgundy", "نبيتي"], ["white", "أبيض"]], color, (c) => { plan.color = c; rerender(); }))),
+    queue.length > 1 &&
+      h(
+        "div",
+        h("div.section-title", h("span", "باقي الدور (اضغط على اسم لتوزع له بدل الأول)")),
+        h(
+          "div.card.scroll",
+          h("div.list", queue.map((r, i) => r.id === chosen.id ? null : h("button.row-item", { onclick: () => { plan.pick = r.id === queue[0].id ? null : r.id; rerender(); } }, h("div.num", i + 1), h("div.grow", h("div.t", r.person_name), h("div.s", `${lastText(r)} · ${r.qty} كسوة`)), h("span.chev", "‹")))),
+        ),
+      ),
     h(
       "div.card",
       h("h2", "خصم من المخزون"),
@@ -57,14 +55,14 @@ export default function distribute({ store, params, rerender }) {
     h("div", { style: { height: "76px" } }),
     h(
       "div.confirm-bar",
-      h("button.btn.block", { disabled: !slots.length, onclick: async () => {
-        const ok = await confirmBox(`تأكيد توزيع ${slots.length} كسوة (${counts.burgundy} نبيتي، ${counts.white} أبيض) على ${new Set(slots.map((x) => x.personId)).size} شخص؟`, { yes: "تأكيد التوزيع" });
+      h("button.btn.block", { onclick: async () => {
+        const ok = await confirmBox(`تسجيل كسوة ${color === "burgundy" ? "نبيتي" : "بيضاء"} لـ ${chosen.person_name}؟`, { yes: "تأكيد التوزيع" });
         if (!ok) return;
-        confirmDistribution(store, { saintId: s.id, picks: slots.map((x, i) => ({ ...x, color: colorOf(i) })), deductExternal: plan.deductExternal, deductInternal: plan.deductInternal });
+        confirmDistribution(store, { saintId: s.id, picks: [{ reservationId: chosen.id, personId: chosen.person_id, color }], deductExternal: plan.deductExternal, deductInternal: plan.deductInternal });
         plan = null;
-        toast("تم تسجيل التوزيع", "ok");
-        go(back);
-      } }, `تأكيد التوزيع (${slots.length})`),
+        toast(`تم تسجيل كسوة لـ ${chosen.person_name}`, "ok");
+        rerender();
+      } }, `تأكيد: كسوة لـ ${chosen.person_name}`),
     ),
   );
 }

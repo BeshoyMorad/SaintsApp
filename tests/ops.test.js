@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { seeded, freshStore } from "./helpers.js";
 import * as ops from "../docs/js/ops.js";
-import { proposeAllocation } from "../docs/js/allocation.js";
 
 test("queue order and counts", () => {
   const { s, a, p1, p2 } = seeded();
@@ -52,27 +51,64 @@ test("manual shopping toggle and resolve", () => {
   assert.equal(ops.getSaint(s, a.id).needs_purchase, 0);
 });
 
-test("distribution: fairness, qty, status, stock deduction", () => {
+test("distribution: one suit at a time, by who received longest ago; qty, status, stock deduction", () => {
   const { s, a, p1, p2, p3 } = seeded();
   ops.adjustExternal(s, a.id, "burgundy", 3, "purchase");
   ops.adjustInternal(s, "burgundy", 20, "purchase");
-  const q = ops.listQueue(s, a.id);
-  const slots = proposeAllocation(q.map((r) => ({ reservationId: r.id, personId: r.person_id, createdAt: r.created_at, qty: r.qty })), ops.receivedByPerson(s), 3);
-  assert.deepEqual(slots.map((x) => x.personId), [p1.id, p2.id, p3.id]); // p1 (qty 2) gets one, then the others
-  ops.confirmDistribution(s, { saintId: a.id, picks: slots.map((x) => ({ ...x, color: "burgundy" })), deductExternal: true, deductInternal: true });
-  const left = ops.listQueue(s, a.id);
-  assert.deepEqual(left.map((r) => [r.person_id, r.qty]), [[p1.id, 1]]);
+  const give = (opts = {}) => {
+    const next = ops.listQueueByTurn(s, a.id)[0];
+    ops.confirmDistribution(s, { saintId: a.id, picks: [{ reservationId: next.id, personId: next.person_id, color: "burgundy" }], deductExternal: true, deductInternal: true, ...opts });
+    return next.person_id;
+  };
+  assert.deepEqual(ops.listQueueByTurn(s, a.id).map((r) => r.person_id), [p1.id, p2.id, p3.id]); // nobody received yet: earliest reservation first
+  assert.equal(give(), p1.id);
+  assert.deepEqual(ops.listQueue(s, a.id).map((r) => [r.person_id, r.qty]), [[p1.id, 1], [p2.id, 1], [p3.id, 1]]);
+  assert.equal(ops.getSaint(s, a.id).ext_burgundy, 2);
+  assert.equal(ops.getSettings(s).internal_burgundy, 19);
+  assert.equal(ops.listEvents(s)[0].n, 1);
+  // p1 has just received, so the ones who never did go first
+  assert.deepEqual(ops.listQueueByTurn(s, a.id).map((r) => r.person_id), [p2.id, p3.id, p1.id]);
+  assert.equal(give(), p2.id);
+  assert.equal(give(), p3.id);
   assert.equal(ops.getSaint(s, a.id).ext_burgundy, 0);
-  assert.equal(ops.getSettings(s).internal_burgundy, 17);
-  assert.equal(ops.receivedByPerson(s).get(p1.id), 1);
-  assert.equal(ops.listEvents(s)[0].n, 3);
   assert.equal(ops.listShopping(s).some((q) => q.kind === "saint_external"), true); // ext stock hit 0
-  // next round: p1 already has one, but nobody else waits, so p1 still gets the last suit
-  const again = proposeAllocation(left.map((r) => ({ reservationId: r.id, personId: r.person_id, createdAt: r.created_at, qty: r.qty })), ops.receivedByPerson(s), 2);
-  assert.equal(again.length, 1);
-  ops.confirmDistribution(s, { saintId: a.id, picks: again.map((x) => ({ ...x, color: "white" })), deductExternal: false, deductInternal: false });
+  // the last waiting suit is p1's second one
+  const left = ops.listQueueByTurn(s, a.id);
+  assert.deepEqual(left.map((r) => [r.person_id, r.qty]), [[p1.id, 1]]);
+  assert.ok(left[0].lastDate);
+  assert.equal(give({ deductExternal: false, deductInternal: false }), p1.id);
   assert.equal(ops.listQueue(s, a.id).length, 0);
   assert.equal(s.get("reservations", left[0].id).status, "fulfilled");
+  assert.equal(ops.receivedByPerson(s).get(p1.id), 2);
+});
+
+test("distribution: the person who received longest ago goes first (dates from earlier events)", () => {
+  const { s, a, p1, p2, p3 } = seeded();
+  const ev = (person, date) => {
+    const e = s.insert("events", { saint_id: a.id, date, deduct_stock: 0 });
+    s.insert("allocations", { event_id: e.id, reservation_id: "x", person_id: person.id, saint_id: a.id, color: "white", qty: 1 });
+  };
+  ev(p1, "2026-03-01");
+  ev(p2, "2026-01-01");
+  ev(p3, "2026-02-01");
+  assert.deepEqual(ops.listQueueByTurn(s, a.id).map((r) => r.person_id), [p2.id, p3.id, p1.id]);
+});
+
+test("reservations can be edited: quantity and person (merging into an existing waiting reservation)", () => {
+  const { s, a, p1, p2 } = seeded();
+  const r1 = ops.listQueue(s, a.id).find((r) => r.person_id === p1.id);
+  ops.setReservationQty(s, r1.id, 5);
+  assert.equal(ops.listQueue(s, a.id).find((r) => r.id === r1.id).qty, 5);
+  ops.setReservationQty(s, r1.id, 0);
+  assert.equal(s.get("reservations", r1.id).qty, 1); // never below 1 (use cancel instead)
+  ops.setReservationQty(s, r1.id, 5);
+  const p4 = ops.createPerson(s, { name: "جديد" });
+  ops.changeReservationPerson(s, r1.id, p4.id);
+  assert.equal(ops.listQueue(s, a.id).find((r) => r.id === r1.id).person_name, "جديد");
+  ops.changeReservationPerson(s, r1.id, p2.id); // p2 already waits: suits are merged, this one is cancelled
+  const q = ops.listQueue(s, a.id);
+  assert.equal(q.find((r) => r.person_id === p2.id).qty, 6);
+  assert.equal(q.some((r) => r.id === r1.id), false);
 });
 
 test("payments: due, partial, paid, remove", () => {

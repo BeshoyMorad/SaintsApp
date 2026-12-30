@@ -1,4 +1,5 @@
 // All business operations over the Store: saints, feasts, stock, shopping alerts, queues, payments, distribution.
+import { rankQueue } from "./allocation.js";
 import { DEFAULT_SUIT_PRICE, suitsOrdered, amountDue, balance } from "./payments.js";
 
 export const COLOR_AR = { burgundy: "نبيتي", white: "أبيض" };
@@ -184,7 +185,29 @@ export function queueCounts(s) {
   return m;
 }
 
-/** personId -> suits received in the past (input of the fairness rule). */
+/** personId -> sortable key of the last suit they received (event date, then the time it was recorded). Missing = never. */
+export function lastReceivedByPerson(s) {
+  const day = new Map(s.live("events").map((e) => [e.id, e.date ?? ""]));
+  const m = new Map();
+  for (const a of s.live("allocations")) {
+    const k = `${day.get(a.event_id) ?? ""}|${a.updated_at ?? ""}`;
+    if (k > (m.get(a.person_id) ?? "")) m.set(a.person_id, k);
+  }
+  return m;
+}
+
+/** The date part ("YYYY-MM-DD") of a lastReceived key, or "". */
+export const lastReceivedDate = (key) => (key ? key.split("|")[0] : "");
+
+/** A saint's waiting reservations in turn order (first = next to receive), each with `lastDate`. */
+export function listQueueByTurn(s, saintId) {
+  const last = lastReceivedByPerson(s);
+  const q = listQueue(s, saintId);
+  const byId = new Map(q.map((r) => [r.id, r]));
+  return rankQueue(q.map((r) => ({ reservationId: r.id, personId: r.person_id, createdAt: r.created_at })), last).map((c) => ({ ...byId.get(c.reservationId), lastDate: lastReceivedDate(last.get(c.personId)) }));
+}
+
+/** personId -> suits received in the past. */
 export function receivedByPerson(s) {
   const m = new Map();
   for (const a of s.live("allocations")) m.set(a.person_id, (m.get(a.person_id) ?? 0) + a.qty);
@@ -196,6 +219,26 @@ export function addReservation(s, saintId, personId, qty = 1) {
   const ex = s.live("reservations").find((r) => r.saint_id === saintId && r.person_id === personId && r.status === "waiting");
   if (ex) s.update("reservations", ex.id, { qty: ex.qty + qty });
   else s.insert("reservations", { saint_id: saintId, person_id: personId, qty, created_at: s.now(), status: "waiting" });
+}
+
+/** Changes the number of suits of a waiting reservation (1..99). */
+export function setReservationQty(s, id, qty) {
+  const r = s.get("reservations", id);
+  if (!r || r.status !== "waiting") return;
+  s.update("reservations", id, { qty: Math.max(1, Math.min(99, Math.trunc(qty))) });
+}
+
+/** Moves a waiting reservation to another person; if they already wait for this saint the suits are added to theirs. */
+export function changeReservationPerson(s, id, personId) {
+  const r = s.get("reservations", id);
+  if (!r || r.status !== "waiting" || r.person_id === personId) return;
+  s.batch(() => {
+    const ex = s.live("reservations").find((x) => x.id !== id && x.saint_id === r.saint_id && x.person_id === personId && x.status === "waiting");
+    if (ex) {
+      s.update("reservations", ex.id, { qty: ex.qty + r.qty });
+      s.update("reservations", id, { status: "cancelled", qty: 0 });
+    } else s.update("reservations", id, { person_id: personId });
+  });
 }
 
 export const cancelReservation = (s, id) => s.update("reservations", id, { status: "cancelled" });

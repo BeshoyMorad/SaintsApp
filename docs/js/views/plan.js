@@ -15,7 +15,7 @@ export default function plan({ store }) {
 
   return h(
     "div",
-    pageHead("الخطة", null, h("a.btn.sm.ghost", { href: "#/people" }, "👥 الأشخاص")),
+    pageHead("الخطة", null),
     h("div.section-title", h("span", "أعياد الـ 30 يوم الجاية")),
     h("div.card", upcoming.length ? h("div.list", upcoming.map((o) => feastRow(o, queue))) : empty("مفيش أعياد خلال 30 يوم")),
     h("div.section-title", h("span", "قديسون عليهم حجوزات (الأقرب عيدًا أولًا)")),
