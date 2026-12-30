@@ -1,10 +1,11 @@
 /* Service worker: offline app shell + reminders (periodic sync and notification taps). */
-const CACHE = "saintsapp-v2.0.0";
+const CACHE = "saintsapp-v2.1.0"; // bump with every change to the app files so phones fetch the new version
 const SHELL = [
-  "./", "./index.html", "./manifest.webmanifest", "./css/app.css",
-  "./js/app.js", "./js/ui.js", "./js/runtime.js", "./js/store.js", "./js/ops.js", "./js/sync.js", "./js/sheets.js", "./js/jwt.js",
+  "./", "./index.html", "./manifest.webmanifest", "./css/app.css", "./config.js",
+  "./js/app.js", "./js/ui.js", "./js/runtime.js", "./js/store.js", "./js/ops.js", "./js/sync.js", "./js/appsscript.js",
   "./js/mapping.js", "./js/coptic.js", "./js/dates.js", "./js/allocation.js", "./js/payments.js", "./js/arabic.js", "./js/validate.js", "./js/reminders.js",
   "./js/views/common.js", "./js/views/home.js", "./js/views/saints.js", "./js/views/saint.js", "./js/views/distribute.js", "./js/views/plan.js", "./js/views/stock.js", "./js/views/people.js", "./js/views/settings.js",
+  "./fonts/cairo-arabic-400-normal.woff2", "./fonts/cairo-arabic-600-normal.woff2", "./fonts/cairo-arabic-700-normal.woff2", "./fonts/cairo-latin-400-normal.woff2", "./fonts/cairo-latin-600-normal.woff2", "./fonts/cairo-latin-700-normal.woff2",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/apple-touch-icon.png", "./icons/favicon.png",
 ];
 

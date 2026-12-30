@@ -1,10 +1,11 @@
 // Reminders without native notifications. Three delivery routes share this logic:
 //  1. in-app list + browser notifications while the app is open / periodic sync (agenda for the service worker),
 //  2. an .ics calendar file with alarms (the phone's calendar app does the notifying, even offline),
-//  3. a daily digest pushed through ntfy by a GitHub Action (works with the app closed, iOS and Android).
+//  3. a daily digest sent by the Apps Script trigger (email + optional ntfy): works with the app closed. Its port is
+//     apps-script/Code.gs buildDigest_ (a test keeps both in agreement).
 import { addDays, isoDay, occurrencesBetween, startOfDay, daysBetween } from "./dates.js";
 import { COLOR_AR, getSettings, listFeastsWithSaint, listShopping, listSaints, queueCounts } from "./ops.js";
-import { formatCoptic } from "./coptic.js";
+import { formatCoptic, rdFromYMD } from "./coptic.js";
 
 /** "7,1" -> [7, 1] (unique, 0..60, largest first). */
 export function parseLeadDays(s) {
@@ -88,7 +89,7 @@ export function todayDigest(input) {
     groups.set(days, [...(groups.get(days) ?? []), o]);
   }
   for (const [days, list] of [...groups].sort((a, b) => a[0] - b[0])) parts.push({ title: leadTitle(days, list.length), body: feastLines(list, input).join("\n") });
-  const everyThird = Math.floor(today.getTime() / 86400000) % 3 === 0;
+  const everyThird = rdFromYMD(today.getFullYear(), today.getMonth() + 1, today.getDate()) % 3 === 0;
   if (input.shopping.length > 0 && everyThird) parts.push({ title: "قائمة الشراء", body: input.shopping.map(shoppingLabel).join("، ") });
   if (!parts.length) return null;
   return { title: parts.length === 1 ? parts[0].title : "تذكيرات الكنيسة", body: parts.map((p) => (parts.length === 1 ? p.body : `${p.title}\n${p.body}`)).join("\n\n"), items: parts };

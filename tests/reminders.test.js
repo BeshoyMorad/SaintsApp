@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { seeded } from "./helpers.js";
-import * as ops from "../js/ops.js";
-import { reminderInput, planAgenda, todayDigest, buildIcs, alarmTrigger, parseLeadDays, upcomingReminders } from "../js/reminders.js";
-import { copticToGregorian } from "../js/coptic.js";
+import * as ops from "../docs/js/ops.js";
+import { reminderInput, planAgenda, todayDigest, buildIcs, alarmTrigger, parseLeadDays, upcomingReminders } from "../docs/js/reminders.js";
+import { copticToGregorian } from "../docs/js/coptic.js";
 
 /** Store where saint a has a feast exactly `days` after `now`. */
 function withFeastIn(days, now) {

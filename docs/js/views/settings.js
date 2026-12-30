@@ -1,13 +1,13 @@
 import { h, formBox, toast, download, confirmBox } from "../ui.js";
 import { getSettings, setSetting } from "../ops.js";
 import { buildIcs, parseLeadDays, parseTime, reminderInput } from "../reminders.js";
-import { clearCreds, enableNotifications, exportBackup, getCreds, importBackup, kv, notificationsAllowed, notificationsSupported, saveCreds, showNotification, sync, syncNow } from "../runtime.js";
+import { clearCreds, configuredUrl, enableNotifications, exportBackup, importBackup, kv, notificationsSupported, saveCreds, showNotification, sync, syncNow } from "../runtime.js";
 import { validatePrice } from "../validate.js";
 import { pageHead, money } from "./common.js";
 
 const LEADS = [30, 14, 7, 3, 2, 1, 0];
 const leadLabel = (n) => (n === 0 ? "يوم العيد" : n === 1 ? "قبله بيوم" : `قبله بـ ${n} أيام`);
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 
 /** Random topic name nobody can guess (ntfy topics are public by name). */
 const randomTopic = () => "saints-" + Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => (b % 36).toString(36)).join("");
@@ -18,12 +18,28 @@ export default function settings({ store, rerender }) {
   const { hour } = parseTime(st.notify_time);
   const dirty = store.countDirty();
 
-  // ---------- Google Sheets ----------
-  const sheetInput = h("input", { placeholder: "https://docs.google.com/spreadsheets/d/…", dir: "ltr" });
-  const keyArea = h("textarea", { rows: 4, placeholder: "الصق محتوى ملف المفتاح (JSON) هنا", dir: "ltr" });
-  const fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, onchange: async (e) => { const f = e.target.files[0]; if (f) keyArea.value = await f.text(); } });
+  // ---------- Google Sheets (through the Apps Script server) ----------
+  const urlInput = h("input", { placeholder: "https://script.google.com/macros/s/…/exec", dir: "ltr", autocomplete: "off" });
+  const codeInput = h("input", { placeholder: "كود الدخول", dir: "ltr", autocomplete: "off", autocapitalize: "off" });
   const msg = h("div.error");
   const connected = sync.configured;
+  const needsUrl = !configuredUrl();
+
+  const connectBtn = h("button.btn", { onclick: async () => {
+    msg.textContent = "";
+    connectBtn.disabled = true;
+    try {
+      await saveCreds(codeInput.value, urlInput.value);
+      toast("اتربط. جاري أول مزامنة", "ok");
+      const r = await syncNow({ force: true });
+      toast(r ? `تمت المزامنة: ${r.pulled} جديد` : "فشلت المزامنة، راجع الرسالة", r ? "ok" : "bad");
+      rerender();
+    } catch (e) {
+      msg.textContent = e.message;
+    } finally {
+      connectBtn.disabled = false;
+    }
+  } }, "اتصال ومزامنة");
 
   const sheetCard = h(
     "div.card",
@@ -33,13 +49,14 @@ export default function settings({ store, rerender }) {
     connected && h("div.kv", h("span", "تعديلات لم تُرسل"), h("b", dirty)),
     sync.error && h("div.error", sync.error),
     connected
-      ? h("div.row.end", h("button.btn.ghost", { onclick: async () => { if (await confirmBox("فصل الربط؟ بياناتك المحلية هتفضل زي ما هي، والمفتاح هيتمسح من الجهاز ده.", { yes: "فصل", danger: true })) { await clearCreds(); rerender(); } } }, "فصل"), h("button.btn", { disabled: sync.state === "syncing", onclick: async () => { const r = await syncNow({ force: true }); toast(r ? `تمت المزامنة (${r.pulled} جديد، ${r.updated + r.added} مرسل)` : "المزامنة لم تكتمل", r ? "ok" : "bad"); rerender(); } }, "زامن الآن"))
+      ? h("div.row.end", h("button.btn.ghost", { onclick: async () => { if (await confirmBox("فصل الربط؟ بياناتك المحلية هتفضل زي ما هي، وكود الدخول هيتمسح من الجهاز ده.", { yes: "فصل", danger: true })) { await clearCreds(); rerender(); } } }, "فصل"), h("button.btn", { disabled: sync.state === "syncing", onclick: async () => { const r = await syncNow({ force: true }); toast(r ? `تمت المزامنة (${r.pulled} جديد، ${r.updated + r.added} مرسل)` : "المزامنة لم تكتمل", r ? "ok" : "bad"); rerender(); } }, "زامن الآن"))
       : [
-          h("ol.steps", h("li", "في Google Cloud: أنشئ مشروعًا وفعّل Google Sheets API."), h("li", "أنشئ Service Account ونزّل مفتاح JSON."), h("li", "افتح الشيت وشاركه (Editor) مع إيميل الـ Service Account (client_email في الملف)."), h("li", "الصق رابط الشيت والمفتاح هنا. المفتاح بيتحفظ على جهازك فقط ولا يُرفع لأي مكان.")),
-          h("label.field", h("span", "رابط الشيت"), sheetInput),
-          h("label.field", h("span", "مفتاح Service Account"), keyArea, h("div.row", h("button.btn.sm.ghost", { type: "button", onclick: () => fileInput.click() }, "اختيار الملف"), fileInput)),
+          needsUrl
+            ? [h("ol.steps", h("li", "افتح الشيت › Extensions › Apps Script والصق ملف apps-script/Code.gs."), h("li", "شغّل setup وانسخ كود الدخول من Execution log."), h("li", "Deploy › New deployment › Web app (Execute as: Me، Access: Anyone) وانسخ اللينك.")), h("label.field", h("span", "لينك السيرفر (Web app)"), urlInput)]
+            : h("p.s", { style: { color: "var(--muted)" } }, "السيرفر متحدد في config.js. اكتب كود الدخول بس."),
+          h("label.field", h("span", "كود الدخول"), codeInput, h("small", "بيتحفظ على الجهاز ده فقط.")),
           msg,
-          h("div.row.end", h("button.btn", { onclick: async () => { try { await saveCreds(sheetInput.value, keyArea.value); keyArea.value = ""; toast("تم الحفظ، جاري أول مزامنة", "ok"); const r = await syncNow({ force: true }); toast(r ? `تمت المزامنة: ${r.pulled} جديد` : "فشلت المزامنة، راجع الرسالة", r ? "ok" : "bad"); rerender(); } catch (e) { msg.textContent = e.message; } } }, "حفظ وزامن")),
+          h("div.row.end", connectBtn),
         ],
   );
 
@@ -54,7 +71,7 @@ export default function settings({ store, rerender }) {
   const toggleLead = (n) => setSetting(store, "feast_lead_days", (leads.includes(n) ? leads.filter((x) => x !== n) : [...leads, n]).sort((a, b) => b - a).join(","));
   const input = () => reminderInput(store);
 
-  const ntfyCard = h("div.card", h("h2", "📲 إشعارات حتى والتطبيق مقفول (ntfy)"), h("p.s", { style: { color: "var(--muted)" } }, "الـ PWA مينفعش يوصله إشعار وهو مقفول من غير سيرفر. الحل المجاني: GitHub Actions بيقرأ الشيت كل صباح ويبعت التذكير لتطبيق ntfy على تليفونك."), h("ol.steps", h("li", "نزّل تطبيق ntfy (iOS / Android) واشترك في الـ topic اللي تحت."), h("li", "في GitHub: Settings › Secrets › Actions: أضف SHEET_ID و SA_JSON (محتوى المفتاح) و NTFY_TOPIC."), h("li", "افتح Actions › Daily reminders › Run workflow للتجربة.")), h("div.row", h("code", { id: "topic" }, "اضغط توليد"), h("button.btn.sm.ghost", { onclick: async (e) => { let t = await kv.get("ntfy_topic"); if (!t) { t = randomTopic(); await kv.set("ntfy_topic", t); } document.getElementById("topic").textContent = t; try { await navigator.clipboard.writeText(t); toast("اتنسخ الـ topic", "ok"); } catch { /* the code is visible anyway */ } void e; } }, "توليد / نسخ topic")));
+  const ntfyCard = h("div.card", h("h2", "📧 تذكيرات من السيرفر (والتطبيق مقفول)"), h("p.s", { style: { color: "var(--muted)" } }, "الـ Apps Script بيبعت لك كل صباح (الساعة اللي في Code.gs) إيميل بتذكير الأعياد وقائمة الشراء، وGmail هيعمل إشعار على تليفونك حتى لو التطبيق مقفول. لو عايز إشعار تطبيق كمان فعّل ntfy."), h("ol.steps", h("li", "في Code.gs: REMINDER_EMAILS (فاضي = إيميلك) و NTFY_TOPIC (اختياري)، وبعدها شغّل setup."), h("li", "للتجربة شغّل sendTestReminder أو previewReminders من محرر Apps Script."), h("li", "لو هتستخدم ntfy: نزّل التطبيق واشترك في نفس الـ topic.")), h("div.row", h("code", { id: "topic" }, "اسم topic مقترح"), h("button.btn.sm.ghost", { onclick: async () => { let t = await kv.get("ntfy_topic"); if (!t) { t = randomTopic(); await kv.set("ntfy_topic", t); } document.getElementById("topic").textContent = t; try { await navigator.clipboard.writeText(t); toast("اتنسخ", "ok"); } catch { /* the code is visible anyway */ } } }, "توليد / نسخ")));
   kv.get("ntfy_topic").then((t) => { const el = document.getElementById("topic"); if (t && el) el.textContent = t; });
 
   const notifCard = h(

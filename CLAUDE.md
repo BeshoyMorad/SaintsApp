@@ -1,13 +1,14 @@
 # SaintsApp (PWA) — notes for Claude sessions
 
 User writes Arabic (Egyptian). Reply in Arabic; keep identifiers in English.
-Church app for dressing the saints' relics. Plain static PWA: no build step, no dependencies. See README.md.
+Church app for dressing the saints' relics. Static PWA in `docs/` (GitHub Pages from main:/docs), server = Google Apps Script (`apps-script/Code.gs`), database = the Google Sheet. Modeled on the user's YouthServiceApp repo. No build step, no dependencies.
 
-- Data: `js/store.js` (Map per table + IndexedDB), operations in `js/ops.js`. Sheet columns in `js/mapping.js` MUST stay compatible with the production sheet (append new columns at the end).
-- Sync: `js/sync.js` (row-level LWW on `updated_at`; read its comments before touching). Google client in `js/sheets.js`, service-account JWT via WebCrypto in `js/jwt.js`.
-- Never put the service-account key, `.env` or the sheet id in the repo (public). The key lives in the user's browser (IndexedDB `creds`) and in GitHub secrets for `scripts/notify.mjs`.
-- Notifications: no native push. See `js/reminders.js` (agenda, ICS, daily digest) + `sw.js` + `.github/workflows/notify.yml` (ntfy).
-- When you add a JS module or asset, add it to `SHELL` in `sw.js` (tests/shell.test.js enforces it) and bump `CACHE`.
+- Data: `docs/js/store.js` (Map per table + IndexedDB), operations in `docs/js/ops.js`. Column lists live in BOTH `docs/js/mapping.js` and `TABS` in `Code.gs` (a test enforces equality) and MUST stay compatible with the production sheet (append new columns at the end only).
+- Sync: `docs/js/sync.js` (row-level LWW on `updated_at`; read its comments before touching) over `docs/js/appsscript.js` (POST text/plain, no CORS preflight). Server actions: ping, ensure, read, update, append. Every request carries the access code (Script Property `ACCESS_CODE`); the code is stored in the user's browser only (IndexedDB `creds`).
+- The repo is public: never commit the access code, a key, the sheet id or `.env`. `docs/config.js` only holds the public `/exec` URL.
+- Reminders: no native push. `docs/js/reminders.js` (in-app list, agenda for the service worker, `.ics`) and `Code.gs` `dailyReminders` (email + optional ntfy). `buildDigest_` in Code.gs is a port of `todayDigest`; `tests/gas.test.js` compares them over 45 days: change both together.
+- Strings written to the sheet are prefixed with `'` (see `write_`) so they stay text (phones, formulas). The GAS mock in `tests/gas-mock.js` emulates this; keep it honest.
+- When you add a JS module or asset under `docs/`, add it to `SHELL` in `docs/sw.js` (tests/shell.test.js enforces it) and bump `CACHE`.
 - `window.fetch` must not be called as a method of another object ("Illegal invocation"): wrap it.
-- Verify: `npm test`. UI was smoke-tested with Playwright against a mocked Sheets API.
+- Verify: `npm test`. UI was smoke-tested with Playwright against `tests/fake-server.mjs`. The real Google deployment has NOT been tested by Claude (network blocked).
 - Old React Native version: local git branch `rn-archive`.

@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 
-const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
+const sw = readFileSync(new URL("../docs/sw.js", import.meta.url), "utf8");
 const shell = [...sw.match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-const root = new URL("../", import.meta.url);
+const root = new URL("../docs/", import.meta.url);
 
 test("service worker cache lists every app module (offline start needs all of them)", () => {
   const files = [...readdirSync(new URL("js/", root)).filter((f) => f.endsWith(".js")).map((f) => `./js/${f}`), ...readdirSync(new URL("js/views/", root)).map((f) => `./js/views/${f}`), "./css/app.css", "./index.html", "./manifest.webmanifest"];

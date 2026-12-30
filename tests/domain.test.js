@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gregorianToCoptic, copticToGregorian, formatCoptic } from "../js/coptic.js";
-import { occurrencesBetween, nextFeastBySaint, relativeDays } from "../js/dates.js";
-import { proposeAllocation } from "../js/allocation.js";
-import { suitsOrdered, amountDue, balance, paymentState } from "../js/payments.js";
-import { normalizeArabic } from "../js/arabic.js";
-import { validateFeastDay, validateName } from "../js/validate.js";
+import { gregorianToCoptic, copticToGregorian, formatCoptic } from "../docs/js/coptic.js";
+import { occurrencesBetween, nextFeastBySaint, relativeDays } from "../docs/js/dates.js";
+import { proposeAllocation } from "../docs/js/allocation.js";
+import { suitsOrdered, amountDue, balance, paymentState } from "../docs/js/payments.js";
+import { normalizeArabic } from "../docs/js/arabic.js";
+import { validateFeastDay, validateName } from "../docs/js/validate.js";
 
 test("coptic: known dates", () => {
   assert.deepEqual(gregorianToCoptic(new Date(2026, 8, 11)), { year: 1743, month: 1, day: 1 }); // Nayrouz 2026

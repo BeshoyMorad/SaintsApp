@@ -45,10 +45,10 @@ def art(size, safe):
     return img.resize((size, size), Image.LANCZOS)
 
 
-os.makedirs("icons", exist_ok=True)
-art(512, 0.80).save("icons/icon-512.png")
-art(192, 0.80).save("icons/icon-192.png")
-art(512, 0.56).save("icons/icon-maskable-512.png")  # artwork inside the 80% safe circle
-art(180, 0.72).save("icons/apple-touch-icon.png")
-art(64, 0.84).save("icons/favicon.png")
+os.makedirs("docs/icons", exist_ok=True)
+art(512, 0.80).save("docs/icons/icon-512.png")
+art(192, 0.80).save("docs/icons/icon-192.png")
+art(512, 0.56).save("docs/icons/icon-maskable-512.png")  # artwork inside the 80% safe circle
+art(180, 0.72).save("docs/icons/apple-touch-icon.png")
+art(64, 0.84).save("docs/icons/favicon.png")
 print("icons written")

@@ -1,6 +1,6 @@
-import { Store } from "../js/store.js";
-import { createSaint, saveFeast, createPerson, addReservation } from "../js/ops.js";
-import { SYNC_TABLES, toSheet } from "../js/mapping.js";
+import { Store } from "../docs/js/store.js";
+import { createSaint, saveFeast, createPerson, addReservation } from "../docs/js/ops.js";
+import { SYNC_TABLES, toSheet } from "../docs/js/mapping.js";
 
 /** In-memory Google Sheet implementing the SheetsApi interface. */
 export class FakeSheets {

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { seeded, freshStore } from "./helpers.js";
-import * as ops from "../js/ops.js";
-import { proposeAllocation } from "../js/allocation.js";
+import * as ops from "../docs/js/ops.js";
+import { proposeAllocation } from "../docs/js/allocation.js";
 
 test("queue order and counts", () => {
   const { s, a, p1, p2 } = seeded();
@@ -118,7 +118,7 @@ test("change events and batch emit once", () => {
 test("persistence roundtrip", async () => {
   const mem = new Map();
   const persist = { get: async (k) => mem.get(k), set: async (k, v) => mem.set(k, structuredClone(v)) };
-  const { Store } = await import("../js/store.js");
+  const { Store } = await import("../docs/js/store.js");
   const s1 = new Store(persist);
   ops.createSaint(s1, { name: "حفظ" });
   await s1.flush();

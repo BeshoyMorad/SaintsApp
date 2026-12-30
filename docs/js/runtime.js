@@ -1,7 +1,6 @@
 // Browser runtime: storage, credentials, automatic sync, and the notification glue.
 import { Store, idbPersist } from "./store.js";
-import { GoogleSheetsApi, explainSyncError } from "./sheets.js";
-import { createTokenProvider, extractSpreadsheetId, parseServiceAccount } from "./jwt.js";
+import { AppsScriptApi, explainSyncError } from "./appsscript.js";
 import { runSync } from "./sync.js";
 import { planAgenda, reminderInput } from "./reminders.js";
 
@@ -20,17 +19,34 @@ let api = null;
 let tabsEnsured = false;
 let lastAttempt = 0;
 
-/** Saved credentials: {sheetId, account} or null. */
+/** The web-app address: from config.js, else the one typed in Settings. */
+export const configuredUrl = () => (globalThis.APP_CONFIG?.API_URL ?? "").trim();
+
+/** Saved connection {code, url?} or null. */
 export async function getCreds() {
-  return (await kv.get("creds")) ?? null;
+  const c = (await kv.get("creds")) ?? null;
+  if (!c?.code) return null;
+  return { code: c.code, url: configuredUrl() || c.url || "" };
 }
 
-/** Validates and saves the sheet link + key (throws an Arabic message when invalid). */
-export async function saveCreds(sheetInput, keyText) {
-  const sheetId = extractSpreadsheetId(sheetInput);
-  if (!sheetId) throw new Error("رابط الشيت غير صحيح. انسخ الرابط كامل من شريط العنوان.");
-  const account = parseServiceAccount(keyText);
-  await kv.set("creds", { sheetId, account });
+/** Whether there is an address to talk to (from config.js or Settings). */
+export async function hasServerUrl() {
+  return !!(configuredUrl() || (await kv.get("creds"))?.url);
+}
+
+/** Checks the address and the access code against the server, then saves them. Throws an Arabic message. */
+export async function saveCreds(code, url = "") {
+  const c = String(code ?? "").trim();
+  const u = (configuredUrl() || String(url ?? "").trim());
+  if (!u) throw new Error("اكتب لينك السيرفر (Web app).");
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(u)) throw new Error("اللينك لازم يبدأ بـ https://script.google.com/macros/s/ وينتهي بـ /exec");
+  if (!c) throw new Error("اكتب كود الدخول.");
+  try {
+    await new AppsScriptApi(u, async () => c).ping();
+  } catch (e) {
+    throw new Error(explainSyncError(e));
+  }
+  await kv.set("creds", { code: c, url: configuredUrl() ? "" : u });
   api = null;
   tabsEnsured = false;
   setSync({ configured: true, error: null });
@@ -48,11 +64,11 @@ export async function syncNow({ force = false, minGapMs = 15000 } = {}) {
   if (sync.state === "syncing") return null;
   if (!force && Date.now() - lastAttempt < minGapMs) return null;
   const creds = await getCreds();
-  if (!creds) return setSync({ configured: false }), null;
+  if (!creds || !creds.url) return setSync({ configured: false }), null;
   lastAttempt = Date.now();
   setSync({ configured: true, state: "syncing", error: null });
   try {
-    api ??= new GoogleSheetsApi(creds.sheetId, createTokenProvider(creds.account));
+    api ??= new AppsScriptApi(creds.url, async () => (await getCreds())?.code ?? "");
     const r = await runSync(store, api, { ensureTabs: !tabsEnsured });
     tabsEnsured = true;
     const at = new Date().toISOString();

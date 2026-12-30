@@ -1,12 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateKeyPairSync, createVerify } from "node:crypto";
 import { seeded, freshStore, FakeSheets } from "./helpers.js";
-import * as ops from "../js/ops.js";
-import { runSync, pullOnly } from "../js/sync.js";
-import { Store } from "../js/store.js";
-import { makeJwt, parseServiceAccount, extractSpreadsheetId, b64url } from "../js/jwt.js";
-import { explainSyncError, SheetsHttpError } from "../js/sheets.js";
+import * as ops from "../docs/js/ops.js";
+import { runSync, pullOnly } from "../docs/js/sync.js";
+import { Store } from "../docs/js/store.js";
 
 test("first sync pushes everything and clears dirty; second sync is quiet", async () => {
   const { s } = seeded();
@@ -125,31 +122,4 @@ test("pullOnly loads a sheet read-only", async () => {
   await pullOnly(ro, sheet);
   assert.equal(ops.listSaints(ro).length, 3);
   assert.equal(ro.countDirty(), 0);
-});
-
-test("JWT is a valid RS256 signature (verified with node:crypto), non-ASCII safe", async () => {
-  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const pem = privateKey.export({ type: "pkcs8", format: "pem" });
-  const jwt = await makeJwt({ client_email: "بريد@test.iam.gserviceaccount.com", private_key: pem }, 1700000000);
-  const [h, c, sig] = jwt.split(".");
-  const ok = createVerify("RSA-SHA256").update(`${h}.${c}`).verify(publicKey, Buffer.from(sig.replace(/-/g, "+").replace(/_/g, "/"), "base64"));
-  assert.ok(ok);
-  const claims = JSON.parse(Buffer.from(c, "base64url").toString("utf8"));
-  assert.equal(claims.exp - claims.iat, 3600);
-  assert.equal(claims.aud, "https://oauth2.googleapis.com/token");
-  assert.equal(b64url(new Uint8Array([251, 255])), "-_8");
-});
-
-test("key and link parsing", () => {
-  assert.throws(() => parseServiceAccount("not json"), /JSON/);
-  assert.throws(() => parseServiceAccount('{"a":1}'), /Service Account/);
-  const k = parseServiceAccount(JSON.stringify({ client_email: "a@b", private_key: "-----BEGIN PRIVATE KEY-----\nxx\n-----END PRIVATE KEY-----\n", extra: 1 }));
-  assert.deepEqual(Object.keys(k), ["client_email", "private_key"]);
-  assert.equal(extractSpreadsheetId("https://docs.google.com/spreadsheets/d/1AbC_defGhIjKlMnOpQrStUvWxYz0123456789/edit#gid=0"), "1AbC_defGhIjKlMnOpQrStUvWxYz0123456789");
-  assert.equal(extractSpreadsheetId("nope"), "");
-});
-
-test("errors are explained in Arabic", () => {
-  assert.match(explainSyncError(new SheetsHttpError(403, "x")), /شارك/);
-  assert.match(explainSyncError(new TypeError("Failed to fetch")), /إنترنت/);
 });
