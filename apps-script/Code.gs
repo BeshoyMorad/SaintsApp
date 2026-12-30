@@ -3,11 +3,12 @@
  * الشيت هو قاعدة البيانات. التطبيق بيكلم السيرفر ده بس (من غير أي مفتاح Service Account).
  *
  * أول مرة:  1) افتح الشيت  ›  Extensions  ›  Apps Script  والصق الملف ده مكان الموجود.
- *           2) شغّل الدالة setup() ووافق على الصلاحيات، وانسخ "كود الدخول" من Execution log.
+ *           2) شغّل الدالة setup() ووافق على الصلاحيات.
  *           3) Deploy  ›  New deployment  ›  Web app  ( Execute as: Me — Who has access: Anyone )
- *           4) حط لينك الـ /exec في docs/config.js واكتب كود الدخول في التطبيق.
- * "Anyone" آمنة لأن السيرفر بيرفض أي طلب من غير كود الدخول.
- * مفيش أسرار مكتوبة في الملف: كود الدخول محفوظ في Script Properties.
+ *           4) حط لينك الـ /exec في docs/config.js وادخل من التطبيق بـ admin / 12345678 وغيّر الباسورد.
+ * "Anyone" آمنة لأن السيرفر بيرفض أي طلب من غير تسجيل دخول.
+ * مفيش أسرار مكتوبة في الملف: الباسورد متخزن مشفّر (salt + HMAC) في Script Properties.
+ * نسيت الباسورد؟ شغّل resetAdmin() من المحرر وهيرجع admin / 12345678.
  */
 
 /* ---------- إعدادات (عدّلها في المحرر بعد اللصق، وبعدها شغّل setup تاني) ---------- */
@@ -15,7 +16,11 @@ var REMINDER_HOUR = 9;          // ساعة التذكير اليومي (بتو�
 var REMINDER_EMAILS = '';       // إيميلات تستقبل التذكير مفصولة بفاصلة. فاضي = صاحب السكريبت
 var NTFY_TOPIC = '';            // اختياري: اسم topic في تطبيق ntfy (اكتب اسم طويل عشوائي). فاضي = مفيش
 var CAIRO = 'Africa/Cairo';
-var API_VERSION = 1;
+var API_VERSION = 2;
+var TOKEN_DAYS = 90;            // مدة بقاء تسجيل الدخول على الجهاز
+var DEFAULT_USER = 'admin';
+var DEFAULT_PASSWORD = '12345678';
+var HASH_ROUNDS = 200;
 
 /* نفس تبويبات وأعمدة js/mapping.js (فيه اختبار بيتأكد إنهم متطابقين). الترتيب هو ترتيب الأعمدة في الشيت. */
 var TABS = {
@@ -36,12 +41,12 @@ var TEXT_COLUMNS = { people: ['phone'] };   // التليفونات تفضل ن�
 function setup() {
   ensureTabs_();
   var props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('ACCESS_CODE')) {
-    var code = newCode_();
-    props.setProperty('ACCESS_CODE', code);
-    Logger.log('كود الدخول: ' + code + '   (اكتبه في التطبيق مرة واحدة على كل جهاز. لتغييره شغّل resetAccessCode)');
+  props.deleteProperty('ACCESS_CODE');   // نسخة قديمة كانت بتستخدم كود دخول
+  if (!props.getProperty('ADMIN_HASH')) {
+    initAdmin_();
+    Logger.log('اسم الدخول: ' + DEFAULT_USER + '   الباسورد: ' + DEFAULT_PASSWORD + '   (غيّره من التطبيق بعد أول دخول)');
   } else {
-    Logger.log('كود الدخول موجود بالفعل. لو نسيته شغّل resetAccessCode.');
+    Logger.log('حساب الدخول موجود بالفعل. لو نسيت الباسورد شغّل resetAdmin.');
   }
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'dailyReminders') ScriptApp.deleteTrigger(t);
@@ -50,18 +55,76 @@ function setup() {
   Logger.log('تم. التذكير اليومي الساعة ' + REMINDER_HOUR + ' (اتأكد إن Time zone المشروع Africa/Cairo).');
 }
 
-/** كود دخول جديد (بيفصل كل الأجهزة لحد ما تكتبه فيها). */
-function resetAccessCode() {
-  var code = newCode_();
-  PropertiesService.getScriptProperties().setProperty('ACCESS_CODE', code);
-  Logger.log('كود الدخول الجديد: ' + code);
+/** بيرجّع الدخول لـ admin / 12345678 (لو نسيت الباسورد) ويفصل كل الأجهزة. */
+function resetAdmin() {
+  initAdmin_();
+  Logger.log('رجع الدخول لـ ' + DEFAULT_USER + ' / ' + DEFAULT_PASSWORD + '. غيّر الباسورد من التطبيق.');
 }
 
-function newCode_() {
-  var chars = 'abcdefghjkmnpqrstuvwxyz23456789', out = '';
-  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, Utilities.getUuid() + Utilities.getUuid());
-  for (var i = 0; i < 8; i++) out += chars.charAt(((bytes[i] % 256) + 256) % 256 % chars.length);
-  return out;
+/* ---------- الدخول ---------- */
+function props_() { return PropertiesService.getScriptProperties(); }
+function hex_(bytes) {
+  return bytes.map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+function hmac_(text) {
+  return hex_(Utilities.computeHmacSha256Signature(text, props_().getProperty('SECRET'), Utilities.Charset.UTF_8));
+}
+function hashPassword_(password, salt) {
+  var h = salt + password;
+  for (var i = 0; i < HASH_ROUNDS; i++) h = hmac_(h + salt);
+  return h;
+}
+function normUser_(u) { return String(u || '').trim().toLowerCase(); }
+
+/** بيحفظ اسم الدخول والباسورد (مشفّر) ويرفع رقم النسخة عشان تتلغي الجلسات القديمة. */
+function saveAdmin_(user, password, isDefault) {
+  var p = props_();
+  if (!p.getProperty('SECRET')) p.setProperty('SECRET', Utilities.getUuid() + Utilities.getUuid());
+  var salt = Utilities.getUuid();
+  p.setProperty('ADMIN_USER', normUser_(user));
+  p.setProperty('ADMIN_SALT', salt);
+  p.setProperty('ADMIN_HASH', hashPassword_(String(password), salt));
+  p.setProperty('ADMIN_VER', String((Number(p.getProperty('ADMIN_VER')) || 0) + 1));
+  p.setProperty('ADMIN_DEFAULT', isDefault ? '1' : '0');
+}
+function initAdmin_() { saveAdmin_(DEFAULT_USER, DEFAULT_PASSWORD, true); }
+
+function token_() {
+  var body = props_().getProperty('ADMIN_VER') + '|' + (Date.now() + TOKEN_DAYS * 864e5);
+  return body + '|' + hmac_(body);
+}
+function tokenValid_(token) {
+  var p = String(token || '').split('|');
+  if (p.length !== 3 || !props_().getProperty('SECRET') || hmac_(p[0] + '|' + p[1]) !== p[2]) return false;
+  return Number(p[1]) >= Date.now() && p[0] === props_().getProperty('ADMIN_VER');
+}
+function mustChange_() { return props_().getProperty('ADMIN_DEFAULT') === '1'; }
+
+function login_(req) {
+  var cache = CacheService.getScriptCache();
+  var fails = Number(cache.get('fails')) || 0;
+  if (fails >= 10) return { ok: false, code: 'LOCKED', error: 'محاولات كتير غلط. استنى ربع ساعة.' };
+  var p = props_();
+  var hash = p.getProperty('ADMIN_HASH');
+  if (!hash) return { ok: false, code: 'SETUP', error: 'السيرفر لسه ما اتعملوش setup. شغّل الدالة setup من محرر Apps Script.' };
+  if (normUser_(req.username) !== p.getProperty('ADMIN_USER') || hashPassword_(String(req.password || ''), p.getProperty('ADMIN_SALT')) !== hash) {
+    cache.put('fails', String(fails + 1), 900);
+    return { ok: false, code: 'LOGIN', error: 'اسم الدخول أو الباسورد غلط' };
+  }
+  cache.remove('fails');
+  return { ok: true, token: token_(), user: p.getProperty('ADMIN_USER'), mustChange: mustChange_() };
+}
+
+function changePassword_(req) {
+  var p = props_();
+  if (hashPassword_(String(req.old || ''), p.getProperty('ADMIN_SALT')) !== p.getProperty('ADMIN_HASH')) throw new Error('الباسورد الحالي غلط');
+  var user = normUser_(req.username || p.getProperty('ADMIN_USER'));
+  var pw = String(req.password || '');
+  if (user.length < 3 || user.length > 40) throw new Error('اسم الدخول من 3 إلى 40 حرف');
+  if (pw.length < 6) throw new Error('الباسورد لازم 6 حروف أو أرقام على الأقل');
+  if (pw === DEFAULT_PASSWORD) throw new Error('اختار باسورد غير الافتراضي');
+  saveAdmin_(user, pw, false);
+  return { ok: true, token: token_(), user: user, mustChange: false };
 }
 
 /** بينشئ التبويبات الناقصة (RTL + أول صف مثبّت) ويكتب العناوين، ولا يمس تبويب موجود فيه بيانات. */
@@ -156,19 +219,15 @@ function doPost(e) {
   var locked = false;
   try {
     var req = JSON.parse(e.postData.contents);
-    var cache = CacheService.getScriptCache();
-    var fails = Number(cache.get('fails')) || 0;
-    if (fails >= 10) return json_({ ok: false, code: 'LOCKED', error: 'محاولات كتير غلط. استنى ربع ساعة.' });
-    var expected = PropertiesService.getScriptProperties().getProperty('ACCESS_CODE');
-    if (!expected || String(req.code || '') !== expected) {
-      cache.put('fails', String(fails + 1), 900);
-      return json_({ ok: false, code: 'AUTH', error: 'كود الدخول غلط' });
-    }
+    if (req.action === 'login') return json_(login_(req));
+    if (!tokenValid_(req.token)) return json_({ ok: false, code: 'AUTH', error: 'انتهت الجلسة، سجّل دخول تاني' });
     lock.waitLock(25000);
     locked = true;
     switch (req.action) {
       case 'ping':
-        return json_({ ok: true, api: API_VERSION });
+        return json_({ ok: true, api: API_VERSION, mustChange: mustChange_() });
+      case 'password.change':
+        return json_(changePassword_(req));
       case 'ensure':
         ensureTabs_();
         return json_({ ok: true });

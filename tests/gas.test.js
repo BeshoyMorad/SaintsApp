@@ -14,7 +14,7 @@ import { Store } from "../docs/js/store.js";
 function server() {
   const gas = createGas();
   gas.ctx.setup();
-  const api = (code = gas.code()) => new AppsScriptApi("https://script.google.com/macros/s/x/exec", async () => code, gas.fetchFn);
+  const api = (token = gas.login()) => new AppsScriptApi("https://script.google.com/macros/s/x/exec", async () => token, gas.fetchFn);
   return { gas, api };
 }
 
@@ -25,22 +25,22 @@ test("Code.gs tabs and columns are identical to js/mapping.js", () => {
   assert.deepEqual(gasTabs, js);
 });
 
-test("setup: creates tabs with headers, RTL, a code, a daily trigger; second run keeps the code", () => {
+test("setup: creates tabs with headers, RTL, the default admin login and a daily trigger; second run keeps the login", () => {
   const { gas } = server();
   assert.equal(gas.book.size, 10);
   const saints = gas.book.get("saints");
   assert.deepEqual(saints.rows[0], [...gas.ctx.TABS.saints]);
   assert.equal(saints.rtl, true);
   assert.equal(saints.frozen, 1);
-  const code = gas.code();
-  assert.match(code, /^[a-z2-9]{8}$/);
-  assert.ok(gas.logs.some((l) => l.includes(code)));
+  // nothing readable is stored: no plain password, only salt + hash
+  for (const [k, v] of gas.props) assert.ok(!String(v).includes("12345678"), k);
+  assert.ok(gas.props.get("ADMIN_HASH") && gas.props.get("ADMIN_SALT"));
+  assert.ok(gas.logs.some((l) => l.includes("admin") && l.includes("12345678")));
+  const hash = gas.props.get("ADMIN_HASH");
   gas.ctx.setup();
-  assert.equal(gas.code(), code);
+  assert.equal(gas.props.get("ADMIN_HASH"), hash);
   assert.equal(gas.triggers.length, 1);
   assert.deepEqual(gas.triggers[0].spec, [["everyDays", 1], ["atHour", 9]]);
-  gas.ctx.resetAccessCode();
-  assert.notEqual(gas.code(), code);
 });
 
 test("setup does not touch an existing tab that already has data", () => {
@@ -52,19 +52,63 @@ test("setup does not touch an existing tab that already has data", () => {
   assert.equal(JSON.stringify(gas.book.get("saints").rows), before);
 });
 
-test("access code: wrong, missing, and lock-out after 10 failures", () => {
+test("login: default admin works, username is case/space-insensitive, wrong credentials and lock-out", () => {
   const { gas } = server();
-  assert.deepEqual(gas.post({ action: "ping", code: "nope" }), { ok: false, code: "AUTH", error: "كود الدخول غلط" });
-  assert.equal(gas.post({ action: "ping" }).code, "AUTH");
-  assert.equal(gas.post({ action: "ping", code: gas.code() }).ok, true);
-  for (let i = 0; i < 12; i++) gas.post({ action: "ping", code: "bad" });
-  assert.equal(gas.post({ action: "ping", code: gas.code() }).code, "LOCKED"); // even the right code, until the cache expires
+  const ok = gas.post({ action: "login", username: " Admin ", password: "12345678" });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.mustChange, true);
+  assert.equal(gas.post({ action: "ping", token: ok.token }).ok, true);
+  assert.equal(gas.post({ action: "login", username: "admin", password: "x" }).code, "LOGIN");
+  assert.equal(gas.post({ action: "login", username: "bob", password: "12345678" }).code, "LOGIN");
+  for (let i = 0; i < 12; i++) gas.post({ action: "login", username: "admin", password: "bad" });
+  assert.equal(gas.post({ action: "login", username: "admin", password: "12345678" }).code, "LOCKED");
   assert.equal(gas.post("not json").ok, false);
 });
 
-test("no code set yet (setup never ran): everything is refused", () => {
+test("requests need a valid session token: missing, forged, tampered, expired", () => {
+  const { gas } = server();
+  const token = gas.login();
+  assert.equal(gas.post({ action: "read" }).code, "AUTH");
+  assert.equal(gas.post({ action: "read", token: "1|9999999999999|abc" }).code, "AUTH");
+  const [v, exp, sig] = token.split("|");
+  assert.equal(gas.post({ action: "read", token: `${v}|${Number(exp) + 1}|${sig}` }).code, "AUTH");
+  assert.equal(gas.post({ action: "read", token }).ok, true);
+  const realNow = Date.now;
+  Date.now = () => realNow() + 91 * 864e5;
+  try {
+    assert.equal(gas.post({ action: "read", token }).code, "AUTH");
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("setup never ran: login explains it and everything is refused", () => {
   const gas = createGas();
-  assert.equal(gas.post({ action: "read", code: "" }).code, "AUTH");
+  assert.equal(gas.post({ action: "login", username: "admin", password: "12345678" }).code, "SETUP");
+  assert.equal(gas.post({ action: "read", token: "1|1|1" }).code, "AUTH");
+});
+
+test("change password: needs the old one, rejects weak/default, kicks other sessions, new login works", () => {
+  const { gas } = server();
+  const t1 = gas.login();
+  assert.match(gas.post({ action: "password.change", token: t1, old: "wrong", password: "secret99" }).error, /الحالي غلط/);
+  assert.match(gas.post({ action: "password.change", token: t1, old: "12345678", password: "123" }).error, /6/);
+  assert.match(gas.post({ action: "password.change", token: t1, old: "12345678", password: "12345678" }).error, /غير الافتراضي/);
+  assert.match(gas.post({ action: "password.change", token: t1, old: "12345678", username: "x", password: "secret99" }).error, /3/);
+  const r = gas.post({ action: "password.change", token: t1, old: "12345678", username: "Pastor", password: "secret99" });
+  assert.equal(r.ok, true);
+  assert.equal(r.mustChange, false);
+  assert.equal(gas.post({ action: "ping", token: t1 }).code, "AUTH"); // the old session is gone
+  assert.equal(gas.post({ action: "ping", token: r.token }).ok, true);
+  assert.equal(gas.post({ action: "login", username: "admin", password: "12345678" }).code, "LOGIN");
+  const again = gas.post({ action: "login", username: "pastor", password: "secret99" });
+  assert.equal(again.ok, true);
+  assert.equal(again.mustChange, false);
+  // setup keeps the changed login; resetAdmin brings the default back
+  gas.ctx.setup();
+  assert.equal(gas.post({ action: "login", username: "pastor", password: "secret99" }).ok, true);
+  gas.ctx.resetAdmin();
+  assert.equal(gas.post({ action: "login", username: "admin", password: "12345678" }).mustChange, true);
 });
 
 test("full sync through the Apps Script protocol: push, pull on another device, edits both ways", async () => {
@@ -157,18 +201,23 @@ test("scattered and consecutive row updates land on the right rows", async () =>
 
 test("server refuses unknown tabs, the header row, and rows with the wrong shape", () => {
   const { gas } = server();
-  const code = gas.code();
-  assert.match(gas.post({ action: "read", tabs: ["Users"], code }).error, /تبويب غير معروف/);
-  assert.match(gas.post({ action: "read", tabs: ["constructor"], code }).error, /تبويب غير معروف/);
-  assert.match(gas.post({ action: "update", updates: [{ tab: "saints", row: 1, values: ["x"] }], code }).error, /رقم صف/);
-  assert.match(gas.post({ action: "append", tab: "saints", rows: ["x"], code }).error, /صف غير صحيح/);
-  assert.equal(gas.post({ action: "dance", code }).ok, false);
+  const token = gas.login();
+  assert.match(gas.post({ action: "read", tabs: ["Users"], token }).error, /تبويب غير معروف/);
+  assert.match(gas.post({ action: "read", tabs: ["constructor"], token }).error, /تبويب غير معروف/);
+  assert.match(gas.post({ action: "update", updates: [{ tab: "saints", row: 1, values: ["x"] }], token }).error, /رقم صف/);
+  assert.match(gas.post({ action: "append", tab: "saints", rows: ["x"], token }).error, /صف غير صحيح/);
+  assert.equal(gas.post({ action: "dance", token }).ok, false);
 });
 
 test("client: errors are classified and explained in Arabic", async () => {
   const { gas, api } = server();
   await assert.rejects(api("wrong").ping(), (e) => e instanceof ApiError && e.code === "AUTH");
-  assert.match(explainSyncError(new ApiError("AUTH", "x")), /كود الدخول/);
+  assert.match(explainSyncError(new ApiError("AUTH", "x")), /سجّل دخول/);
+  const anon = new AppsScriptApi("https://script.google.com/macros/s/x/exec", async () => "", gas.fetchFn);
+  await assert.rejects(anon.login("admin", "bad"), (e) => e.code === "LOGIN" && /غلط/.test(explainSyncError(e)));
+  const me = await anon.login("admin", "12345678");
+  assert.equal(me.mustChange, true);
+  assert.deepEqual(await new AppsScriptApi("https://script.google.com/macros/s/x/exec", async () => me.token, gas.fetchFn).ping(), { api: 2, mustChange: true });
   const notJson = new AppsScriptApi("u", async () => "c", async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("<html>"); } }));
   await assert.rejects(notJson.ping(), (e) => e.code === "SERVER" && /\/exec/.test(e.message));
   const offline = new AppsScriptApi("u", async () => "c", async () => { throw new TypeError("Failed to fetch"); });
@@ -180,13 +229,13 @@ test("client: errors are classified and explained in Arabic", async () => {
   void gas;
 });
 
-test("client sends text/plain (no CORS preflight) with the code in the body", async () => {
+test("client sends text/plain (no CORS preflight) with the session token in the body", async () => {
   let seen;
   const c = new AppsScriptApi("https://x", async () => "abc", async (url, init) => ((seen = { url, init }), { ok: true, status: 200, json: async () => ({ ok: true, api: 1 }) }));
   await c.ping();
   assert.equal(seen.init.method, "POST");
   assert.match(seen.init.headers["Content-Type"], /^text\/plain/);
-  assert.deepEqual(JSON.parse(seen.init.body), { action: "ping", code: "abc" });
+  assert.deepEqual(JSON.parse(seen.init.body), { action: "ping", token: "abc" });
 });
 
 // ------------------------------------------------------------------ reminders: Apps Script port == tested JS logic

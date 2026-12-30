@@ -1,6 +1,6 @@
 // App shell: router, tab bar, re-render on data changes, service worker registration.
-import { h, mount } from "./ui.js";
-import { store, startAutoSync, watchAgenda, onSync, sync, getCreds, kv } from "./runtime.js";
+import { h, mount, toast } from "./ui.js";
+import { store, startAutoSync, watchAgenda, onSync, sync, getCreds, kv, syncNow } from "./runtime.js";
 import { listShopping } from "./ops.js";
 import home from "./views/home.js";
 import saints from "./views/saints.js";
@@ -10,6 +10,7 @@ import plan from "./views/plan.js";
 import stock from "./views/stock.js";
 import { peopleList, personPage } from "./views/people.js";
 import settings from "./views/settings.js";
+import loginView from "./views/login.js";
 
 const ROUTES = [
   [/^#?\/?$/, home, "home"],
@@ -26,6 +27,10 @@ const TABS = [["home", "#/", "🏠", "الرئيسية"], ["saints", "#/saints",
 
 const viewEl = document.getElementById("view");
 const tabsEl = document.getElementById("tabs");
+const topEl = document.getElementById("top");
+const appEl = document.getElementById("app");
+const loginEl = document.getElementById("login");
+let authed = null;
 let lastPath = null;
 let pending = false;
 
@@ -38,8 +43,47 @@ function resolve() {
   return { fn: home, tab: "home", params: {}, hash };
 }
 
+/** The one sync button in the header: shows the state and the number of unsent edits. */
+function renderTop() {
+  const dirty = store.countDirty();
+  const syncing = sync.state === "syncing";
+  const label = syncing ? "جاري المزامنة…" : sync.error ? "فشلت المزامنة" : dirty ? `${dirty} تعديل لم يُرسل` : "تمت المزامنة";
+  const btn = h(
+    "button.sync-btn" + (syncing ? ".busy" : "") + (sync.error ? ".err" : ""),
+    {
+      type: "button",
+      disabled: syncing,
+      title: sync.lastSync ? `${label} · آخر مزامنة ${new Date(sync.lastSync).toLocaleString("en-GB")}` : label,
+      "aria-label": "مزامنة مع الشيت",
+      onclick: async () => {
+        const ok = await syncNow({ force: true });
+        toast(ok ? "تمت المزامنة" : sync.error || "تعذرت المزامنة", ok ? "ok" : "bad");
+      },
+    },
+    h("span.spin", { "aria-hidden": "true" }, "↻"),
+    h("span.lbl", label),
+    !syncing && dirty > 0 ? h("span.badge", dirty) : null,
+  );
+  mount(topEl, h("img", { src: "icons/icon-192.png", alt: "", width: 32, height: 32 }), h("b.brand", "تطييب أجساد القديسين"), h("span.grow"), btn);
+}
+
+/** Shows the login page until there is a saved session; the data stays on the device either way. */
+function gate() {
+  const ok = !!sync.configured;
+  if (ok === authed) return ok;
+  authed = ok;
+  appEl.hidden = !ok;
+  loginEl.hidden = ok;
+  if (!ok) {
+    mount(loginEl, loginView({ onDone: () => { lastPath = null; scheduleRender(); } }));
+  }
+  return ok;
+}
+
 function render() {
   pending = false;
+  if (!gate()) return;
+  renderTop();
   const r = resolve();
   const sameRoute = lastPath === r.hash;
   const y = sameRoute ? window.scrollY : 0;
@@ -81,7 +125,10 @@ onSync(scheduleRender);
 
 async function boot() {
   await store.load();
-  sync.configured = !!(await getCreds());
+  const c = await getCreds();
+  sync.configured = !!c;
+  sync.user = c?.user ?? "";
+  sync.mustChange = !!c?.mustChange;
   sync.lastSync = (await kv.get("last_sync")) ?? null;
   render();
   startAutoSync();

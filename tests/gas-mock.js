@@ -1,7 +1,7 @@
 // A small in-memory imitation of the Google Apps Script runtime, enough to run apps-script/Code.gs unchanged.
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 
 /** Cell behaviour of Sheets' setValues (USER_ENTERED): a leading ' marks text; numeric-looking text becomes a number. */
 function parseEntered(v) {
@@ -65,10 +65,12 @@ export function createGas({ email = "owner@example.com", sheets = {} } = {}) {
     ContentService: { createTextOutput: (text) => ({ text, setMimeType() { return this; } }), MimeType: { JSON: "json" } },
     LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
     CacheService: { getScriptCache: () => ({ get: (k) => cache.get(k) ?? null, put: (k, v) => cache.set(k, v), remove: (k) => cache.delete(k) }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => props.get(k) ?? null, setProperty: (k, v) => props.set(k, String(v)), deleteProperty: (k) => props.delete(k) }) },
     Utilities: {
       getUuid: () => randomUUID(),
+      Charset: { UTF_8: "utf8" },
       DigestAlgorithm: { SHA_256: "sha256" },
+      computeHmacSha256Signature: (value, key) => Array.from(createHmac("sha256", String(key)).update(String(value)).digest(), (b) => (b > 127 ? b - 256 : b)),
       computeDigest: (alg, s) => Array.from(createHash("sha256").update(String(s)).digest(), (b) => (b > 127 ? b - 256 : b)),
       formatDate: (d, tz, fmt) => {
         const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(d).map((x) => [x.type, x.value]));
@@ -103,5 +105,7 @@ export function createGas({ email = "owner@example.com", sheets = {} } = {}) {
     const text = ctx.doPost({ postData: { contents: init.body } }).text;
     return { ok: true, status: 200, json: async () => JSON.parse(text), text: async () => text };
   };
-  return { ctx, book, props, cache, triggers, mails, fetches, logs, post, fetchFn, code: () => props.get("ACCESS_CODE") };
+  /** Logs in with the default (or given) credentials and returns the session token. */
+  const login = (username = "admin", password = "12345678") => post({ action: "login", username, password }).token;
+  return { ctx, book, props, cache, triggers, mails, fetches, logs, post, fetchFn, login };
 }

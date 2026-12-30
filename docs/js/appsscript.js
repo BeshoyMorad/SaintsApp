@@ -1,7 +1,7 @@
 // Client for the Apps Script web app (apps-script/Code.gs). The sheet is the database; the script reads and writes it.
 // Same interface the sync engine already used: ensureTabs / readAll / updateRows / appendRows.
 
-/** A failed call: `code` is "AUTH" (wrong access code), "LOCKED", "NETWORK", "HTTP" or "SERVER". */
+/** A failed call: `code` is "AUTH" (session expired), "LOGIN" (wrong credentials), "LOCKED", "SETUP", "NETWORK", "HTTP" or "SERVER". */
 export class ApiError extends Error {
   constructor(code, message, status = 0) {
     super(message);
@@ -14,23 +14,23 @@ export class ApiError extends Error {
 export class AppsScriptApi {
   /**
    * @param url   the /exec address of the deployed web app
-   * @param getCode async () => access code
+   * @param getToken async () => the session token ("" before login)
    */
-  constructor(url, getCode, fetchFn = (...a) => fetch(...a), timeoutMs = 45000) {
+  constructor(url, getToken, fetchFn = (...a) => fetch(...a), timeoutMs = 45000) {
     this.url = url;
-    this.getCode = getCode;
+    this.getToken = getToken;
     // wrapped: window.fetch throws "Illegal invocation" when called as a method of another object
     this.fetch = (...a) => fetchFn(...a);
     this.timeoutMs = timeoutMs;
   }
 
-  async call(body) {
+  async call(body, { auth = true } = {}) {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
     let res;
     try {
       // text/plain: Apps Script does not answer CORS preflight requests, and this keeps the request "simple".
-      res = await this.fetch(this.url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify({ ...body, code: await this.getCode() }), signal: ctl.signal });
+      res = await this.fetch(this.url, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(auth ? { ...body, token: await this.getToken() } : body), signal: ctl.signal });
     } catch (e) {
       throw new ApiError("NETWORK", e?.name === "AbortError" ? "السيرفر اتأخر في الرد" : "تعذّر الوصول للسيرفر");
     } finally {
@@ -48,9 +48,20 @@ export class AppsScriptApi {
     return j;
   }
 
-  /** Checks the address and the access code. Resolves with the server's API version. */
+  /** Signs in. Resolves with {token, user, mustChange}. */
+  async login(username, password) {
+    const j = await this.call({ action: "login", username, password }, { auth: false });
+    return { token: j.token, user: j.user, mustChange: !!j.mustChange };
+  }
+  /** Changes the username/password. Resolves with a fresh {token, user, mustChange: false} (other devices must sign in again). */
+  async changePassword({ old, username, password }) {
+    const j = await this.call({ action: "password.change", old, username, password });
+    return { token: j.token, user: j.user, mustChange: false };
+  }
+  /** Checks that the session is valid. Resolves with {api, mustChange}. */
   async ping() {
-    return (await this.call({ action: "ping" })).api;
+    const j = await this.call({ action: "ping" });
+    return { api: j.api, mustChange: !!j.mustChange };
   }
   async ensureTabs() {
     await this.call({ action: "ensure" });
@@ -70,7 +81,8 @@ export class AppsScriptApi {
 /** Arabic explanation of a sync failure. */
 export function explainSyncError(e) {
   if (e instanceof ApiError) {
-    if (e.code === "AUTH") return "كود الدخول غلط (أو اتغيّر). اكتبه تاني من الإعدادات.";
+    if (e.code === "AUTH") return "انتهت الجلسة. سجّل دخول تاني.";
+    if (e.code === "LOGIN" || e.code === "SETUP") return e.message;
     if (e.code === "LOCKED") return "محاولات كتير غلط. استنى ربع ساعة وجرّب تاني.";
     if (e.code === "NETWORK") return `${e.message}. تأكد من الإنترنت.`;
     return e.message;

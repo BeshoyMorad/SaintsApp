@@ -4,12 +4,11 @@ import { formatCoptic, formatGregorian, gregorianToCoptic, WEEKDAYS } from "../c
 import { listFeastsWithSaint, listShopping, queueCounts, personTotals } from "../ops.js";
 import { reminderInput, upcomingReminders } from "../reminders.js";
 import { sync } from "../runtime.js";
+import { defaultPasswordBanner } from "./account.js";
 import { feastRow, empty, money } from "./common.js";
 import { relativeDays } from "../dates.js";
 
-const syncText = () => (sync.state === "syncing" ? "جاري المزامنة…" : sync.state === "error" ? "فشلت المزامنة" : sync.configured ? (sync.lastSync ? "متزامن" : "لم تتم المزامنة بعد") : "غير متصل بالشيت");
-
-export default function home({ store }) {
+export default function home({ store, rerender }) {
   const now = new Date();
   const today = startOfDay(now);
   const feasts = listFeastsWithSaint(store);
@@ -26,7 +25,7 @@ export default function home({ store }) {
 
   return h(
     "div",
-    h("section.hero", h("h1", "تطييب أجساد القديسين"), h("div.sub", `${WEEKDAYS[now.getDay()]} ${formatGregorian(now)} · ${formatCoptic(gregorianToCoptic(now))}`), h("div.row", { style: { marginTop: "10px" } }, h("a.sync-pill", { href: "#/settings", style: { color: "#fff", textDecoration: "none" } }, `● ${syncText()}`))),
+    h("section.hero", h("h1", "تطييب أجساد القديسين"), h("div.sub", `${WEEKDAYS[now.getDay()]} ${formatGregorian(now)} · ${formatCoptic(gregorianToCoptic(now))}`)),
     h(
       "div.stats",
       h("a.stat", { href: "#/plan" }, h("b", week.length), h("span", "أعياد هذا الأسبوع")),
@@ -34,8 +33,9 @@ export default function home({ store }) {
       h("a.stat", { href: "#/stock" }, h("b", shopping.length), h("span", "في قائمة الشراء")),
       h("a.stat", { href: "#/people" }, h("b", money(owed)), h("span", "مستحق من المدفوعات")),
     ),
+    defaultPasswordBanner(rerender),
     saintsCount === 0 &&
-      h("div.card.alert", h("h2", "ابدأ من هنا"), h("p", sync.configured ? "جاري تحميل البيانات من الشيت…" : "التطبيق فاضي. اربطه بالشيت من الإعدادات فتظهر بيانات القديسين والحجوزات."), h("div.row.end", h("a.btn", { href: "#/settings" }, "ربط الشيت"))),
+      h("div.card.alert", h("h2", "لسه مفيش بيانات"), h("p", sync.state === "syncing" ? "جاري تحميل البيانات من الشيت…" : "اضغط زرار المزامنة فوق لتحميل القديسين والحجوزات من الشيت، أو ابدأ بإضافة قديس من صفحة القديسين."), h("div.row.end", h("a.btn.ghost", { href: "#/saints" }, "القديسين"))),
     soon.length > 0 &&
       h("div.card.alert", h("h2", "🔔 تذكيرات قريبة"), h("div.list", soon.map((r) => h("a.row-item", { href: `#/saint/${r.saintId}` }, h("div.grow", h("div.t", `${relativeDays(r.days)}: عيد ${r.name}`), h("div.s", `${r.coptic}${r.waiting ? ` · ${r.waiting} حجز` : ""}`)), h("span.chev", "‹"))))),
     shopping.length > 0 &&

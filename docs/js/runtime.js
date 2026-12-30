@@ -8,7 +8,7 @@ export const kv = idbPersist();
 export const store = new Store(kv);
 
 // ------------------------------------------------------------------ sync status (observable)
-export const sync = { configured: false, state: "idle", error: null, lastSync: null, listeners: new Set() };
+export const sync = { configured: false, user: "", mustChange: false, state: "idle", error: null, lastSync: null, listeners: new Set() };
 const setSync = (p) => {
   Object.assign(sync, p);
   for (const fn of sync.listeners) fn();
@@ -19,44 +19,51 @@ let api = null;
 let tabsEnsured = false;
 let lastAttempt = 0;
 
-/** The web-app address: from config.js, else the one typed in Settings. */
-export const configuredUrl = () => (globalThis.APP_CONFIG?.API_URL ?? "").trim();
+/** The web-app address (docs/config.js). */
+export const serverUrl = () => (globalThis.APP_CONFIG?.API_URL ?? "").trim();
 
-/** Saved connection {code, url?} or null. */
+/** Saved session {token, user, mustChange} or null. */
 export async function getCreds() {
   const c = (await kv.get("creds")) ?? null;
-  if (!c?.code) return null;
-  return { code: c.code, url: configuredUrl() || c.url || "" };
+  return c?.token ? c : null;
 }
 
-/** Whether there is an address to talk to (from config.js or Settings). */
-export async function hasServerUrl() {
-  return !!(configuredUrl() || (await kv.get("creds"))?.url);
-}
+const newApi = () => new AppsScriptApi(serverUrl(), async () => (await getCreds())?.token ?? "");
 
-/** Checks the address and the access code against the server, then saves them. Throws an Arabic message. */
-export async function saveCreds(code, url = "") {
-  const c = String(code ?? "").trim();
-  const u = (configuredUrl() || String(url ?? "").trim());
-  if (!u) throw new Error("اكتب لينك السيرفر (Web app).");
-  if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(u)) throw new Error("اللينك لازم يبدأ بـ https://script.google.com/macros/s/ وينتهي بـ /exec");
-  if (!c) throw new Error("اكتب كود الدخول.");
+/** Signs in with the server. Saves the session. Throws an Arabic message. */
+export async function login(username, password) {
+  if (!serverUrl()) throw new Error("لينك السيرفر مش متحدد. حطه في docs/config.js.");
+  if (!String(username).trim() || !password) throw new Error("اكتب اسم الدخول والباسورد.");
+  let r;
   try {
-    await new AppsScriptApi(u, async () => c).ping();
+    r = await new AppsScriptApi(serverUrl(), async () => "").login(String(username).trim(), String(password));
   } catch (e) {
     throw new Error(explainSyncError(e));
   }
-  await kv.set("creds", { code: c, url: configuredUrl() ? "" : u });
+  await kv.set("creds", r);
   api = null;
   tabsEnsured = false;
-  setSync({ configured: true, error: null });
+  setSync({ configured: true, user: r.user, mustChange: r.mustChange, error: null });
 }
 
-export async function clearCreds() {
+/** Signs out of this device. The data stays on the device. */
+export async function logout() {
   await kv.del("creds");
   api = null;
   tabsEnsured = false;
-  setSync({ configured: false, error: null, lastSync: null });
+  setSync({ configured: false, user: "", mustChange: false, error: null });
+}
+
+/** Changes the username and password on the server; the session is renewed. Throws an Arabic message. */
+export async function changeCredentials({ old, username, password }) {
+  try {
+    const r = await newApi().changePassword({ old, username, password });
+    await kv.set("creds", r);
+    setSync({ mustChange: false, user: r.user });
+    return r.user;
+  } catch (e) {
+    throw new Error(explainSyncError(e));
+  }
 }
 
 /** Runs one sync. Never throws: the outcome is reflected in `sync`. Skipped while busy or within `minGapMs` unless forced. */
@@ -64,11 +71,11 @@ export async function syncNow({ force = false, minGapMs = 15000 } = {}) {
   if (sync.state === "syncing") return null;
   if (!force && Date.now() - lastAttempt < minGapMs) return null;
   const creds = await getCreds();
-  if (!creds || !creds.url) return setSync({ configured: false }), null;
+  if (!creds || !serverUrl()) return setSync({ configured: false }), null;
   lastAttempt = Date.now();
   setSync({ configured: true, state: "syncing", error: null });
   try {
-    api ??= new AppsScriptApi(creds.url, async () => (await getCreds())?.code ?? "");
+    api ??= newApi();
     const r = await runSync(store, api, { ensureTabs: !tabsEnsured });
     tabsEnsured = true;
     const at = new Date().toISOString();
@@ -76,6 +83,13 @@ export async function syncNow({ force = false, minGapMs = 15000 } = {}) {
     setSync({ state: "idle", lastSync: at, error: null });
     return r;
   } catch (e) {
+    if (e?.code === "AUTH") {
+      // session expired or the password was changed on another device: back to the login page (data stays)
+      await kv.del("creds");
+      api = null;
+      setSync({ configured: false, state: "idle", error: explainSyncError(e) });
+      return null;
+    }
     setSync({ state: "error", error: explainSyncError(e) });
     return null;
   }

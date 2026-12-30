@@ -118,16 +118,44 @@ export default function saint({ store, params, rerender }) {
 
   // ---------- feasts ----------
   async function editFeast(f) {
-    const v = await formBox({
-      title: f ? "تعديل العيد" : "عيد جديد",
-      fields: [
-        { name: "calendar", label: "التقويم", type: "select", value: f?.calendar ?? "coptic", options: [{ value: "coptic", label: "قبطي" }, { value: "gregorian", label: "ميلادي" }] },
-        { name: "day", label: "اليوم", type: "number", value: f?.day ?? "", min: 1, max: 31 },
-        { name: "month", label: "الشهر (رقم)", type: "number", value: f?.month ?? "", min: 1, max: 13, hint: "قبطي: 1 توت، 2 بابه، 3 هاتور، 4 كيهك، 5 طوبة، 6 أمشير، 7 برمهات، 8 برمودة، 9 بشنس، 10 بؤونة، 11 أبيب، 12 مسرى، 13 النسيء. ميلادي: 1 يناير … 12 ديسمبر." },
-        { name: "label", label: "وصف (اختياري)", value: f?.label ?? "", placeholder: "مثلًا: استشهاد" },
-      ],
-      validate: (v) => validateFeastDay(v.calendar, v.month, v.day),
-    });
+    const v = await modal(
+      (close) => {
+        const cal = h("select", [["coptic", "قبطي"], ["gregorian", "ميلادي"]].map(([val, label]) => h("option", { value: val, selected: (f?.calendar ?? "coptic") === val }, label)));
+        const month = h("select");
+        const day = h("input", { type: "number", inputmode: "numeric", min: 1, max: 30, value: f?.day ?? "", placeholder: "اليوم" });
+        const label = h("input", { type: "text", value: f?.label ?? "", placeholder: "مثلًا: استشهاد" });
+        const err = h("div.error", { role: "alert" });
+        let chosen = f?.month ?? 1;
+        /** Month names follow the calendar: 13 Coptic months or 12 Gregorian ones. */
+        const fill = () => {
+          const names = cal.value === "coptic" ? COPTIC_MONTHS : GREGORIAN_MONTHS;
+          if (chosen > names.length) chosen = names.length;
+          month.replaceChildren(...names.map((n, i) => h("option", { value: i + 1, selected: i + 1 === chosen }, `${n}`)));
+          day.max = cal.value === "coptic" ? (Number(month.value) === 13 ? 6 : 30) : 31;
+        };
+        cal.addEventListener("change", fill);
+        month.addEventListener("change", () => { chosen = Number(month.value); fill(); });
+        fill();
+        return h(
+          "form",
+          {
+            onsubmit: (e) => {
+              e.preventDefault();
+              const msg = validateFeastDay(cal.value, Number(month.value), parseInt(day.value, 10));
+              if (msg) return void (err.textContent = msg);
+              close({ calendar: cal.value, month: Number(month.value), day: parseInt(day.value, 10), label: label.value });
+            },
+          },
+          h("label.field", h("span", "التقويم"), cal),
+          h("label.field", h("span", "الشهر"), month),
+          h("label.field", h("span", "اليوم"), day, h("small", "النسيء (الشهر 13) أيامه 5 أو 6.")),
+          h("label.field", h("span", "وصف (اختياري)"), label),
+          err,
+          h("div.row.end", h("button.btn.ghost", { type: "button", onclick: () => close(null) }, "إلغاء"), h("button.btn", { type: "submit" }, "حفظ")),
+        );
+      },
+      { title: f ? "تعديل العيد" : "عيد جديد" },
+    );
     if (v) {
       saveFeast(store, { id: f?.id, saintId: s.id, ...v });
       toast("تم الحفظ", "ok");
@@ -152,8 +180,7 @@ export default function saint({ store, params, rerender }) {
     } }, "✎")),
     s.notes && h("div.card.flat", s.notes),
     queueCard,
-    stockCard,
-    feastsCard,
+    h("div.cols", stockCard, feastsCard),
     h("button.btn.ghost.block", { style: { color: "var(--danger)" }, onclick: async () => {
       if (await confirmBox(`حذف ${s.name} بكل أعياده وحجوزاته؟`, { danger: true, yes: "حذف" })) {
         deleteSaint(store, s.id);
