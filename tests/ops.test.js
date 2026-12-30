@@ -51,7 +51,7 @@ test("manual shopping toggle and resolve", () => {
   assert.equal(ops.getSaint(s, a.id).needs_purchase, 0);
 });
 
-test("distribution: one suit at a time, by who received longest ago; qty, status, stock deduction", () => {
+test("distribution: one suit at a time, fewest received first; qty, status, stock deduction", () => {
   const { s, a, p1, p2, p3 } = seeded();
   ops.adjustExternal(s, a.id, "burgundy", 3, "purchase");
   ops.adjustInternal(s, "burgundy", 20, "purchase");
@@ -66,7 +66,7 @@ test("distribution: one suit at a time, by who received longest ago; qty, status
   assert.equal(ops.getSaint(s, a.id).ext_burgundy, 2);
   assert.equal(ops.getSettings(s).internal_burgundy, 19);
   assert.equal(ops.listEvents(s)[0].n, 1);
-  // p1 has just received, so the ones who never did go first
+  // p1 has just received one, so the ones with none go first
   assert.deepEqual(ops.listQueueByTurn(s, a.id).map((r) => r.person_id), [p2.id, p3.id, p1.id]);
   assert.equal(give(), p2.id);
   assert.equal(give(), p3.id);
@@ -82,16 +82,16 @@ test("distribution: one suit at a time, by who received longest ago; qty, status
   assert.equal(ops.receivedByPerson(s).get(p1.id), 2);
 });
 
-test("distribution: the person who received longest ago goes first (dates from earlier events)", () => {
+test("distribution: fewest received first, not by date", () => {
   const { s, a, p1, p2, p3 } = seeded();
   const ev = (person, date) => {
     const e = s.insert("events", { saint_id: a.id, date, deduct_stock: 0 });
     s.insert("allocations", { event_id: e.id, reservation_id: "x", person_id: person.id, saint_id: a.id, color: "white", qty: 1 });
   };
-  ev(p1, "2026-03-01");
-  ev(p2, "2026-01-01");
-  ev(p3, "2026-02-01");
-  assert.deepEqual(ops.listQueueByTurn(s, a.id).map((r) => r.person_id), [p2.id, p3.id, p1.id]);
+  ev(p1, "2026-01-01"); // p1 received twice (long ago), p2 once (recently), p3 never
+  ev(p1, "2026-01-02");
+  ev(p2, "2026-06-01");
+  assert.deepEqual(ops.listQueueByTurn(s, a.id).map((r) => r.person_id), [p3.id, p2.id, p1.id]);
 });
 
 test("reservations can be edited: quantity and person (merging into an existing waiting reservation)", () => {

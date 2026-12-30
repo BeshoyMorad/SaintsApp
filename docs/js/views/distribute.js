@@ -2,7 +2,7 @@ import { h, toast, confirmBox } from "../ui.js";
 import { confirmDistribution, getSaint, getSettings, listQueueByTurn } from "../ops.js";
 import { go, pageHead, seg, empty, daysSinceLabel } from "./common.js";
 
-// One suit per distribution. The first person in turn (received longest ago) is proposed; the person can pick another.
+// One suit per distribution. The first person in turn (fewest suits received so far) is proposed; the person can pick another.
 // State lives outside the render so a sync that re-renders the page does not reset it.
 let plan = null;
 
@@ -23,7 +23,7 @@ export default function distribute({ store, params, rerender }) {
   const warn = [];
   if (plan.deductExternal && (color === "burgundy" ? s.ext_burgundy : s.ext_white) < 1) warn.push("مفيش من اللون ده في المخزون الخارجي (هيفضل صفر).");
   if (plan.deductInternal && (color === "burgundy" ? st.internal_burgundy : st.internal_white) < 1) warn.push("مفيش من اللون ده في المخزون الداخلي (هيفضل صفر).");
-  const lastText = (r) => (r.lastDate ? `آخر استلام: ${daysSinceLabel(r.lastDate)}` : "لم يستلم من قبل");
+  const lastText = (r) => (r.received ? `استلم قبل كده ${r.received}${r.lastDate ? ` · آخر مرة ${daysSinceLabel(r.lastDate)}` : ""}` : "لم يستلم من قبل");
 
   return h(
     "div",

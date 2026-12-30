@@ -199,12 +199,13 @@ export function lastReceivedByPerson(s) {
 /** The date part ("YYYY-MM-DD") of a lastReceived key, or "". */
 export const lastReceivedDate = (key) => (key ? key.split("|")[0] : "");
 
-/** A saint's waiting reservations in turn order (first = next to receive), each with `lastDate`. */
+/** A saint's waiting reservations in turn order (fewest suits received first; first = next), each with `lastDate` (for display). */
 export function listQueueByTurn(s, saintId) {
   const last = lastReceivedByPerson(s);
+  const received = receivedByPerson(s);
   const q = listQueue(s, saintId);
   const byId = new Map(q.map((r) => [r.id, r]));
-  return rankQueue(q.map((r) => ({ reservationId: r.id, personId: r.person_id, createdAt: r.created_at })), last).map((c) => ({ ...byId.get(c.reservationId), lastDate: lastReceivedDate(last.get(c.personId)) }));
+  return rankQueue(q.map((r) => ({ reservationId: r.id, personId: r.person_id, createdAt: r.created_at })), received).map((c) => ({ ...byId.get(c.reservationId), lastDate: lastReceivedDate(last.get(c.personId)), received: received.get(c.personId) ?? 0 }));
 }
 
 /** personId -> suits received in the past. */

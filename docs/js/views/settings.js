@@ -8,7 +8,7 @@ import { pageHead, money } from "./common.js";
 
 const LEADS = [30, 14, 7, 3, 2, 1, 0];
 const leadLabel = (n) => (n === 0 ? "يوم العيد" : n === 1 ? "قبله بيوم" : `قبله بـ ${n} أيام`);
-const VERSION = "2.3.0";
+const VERSION = "2.3.1";
 
 
 export default function settings({ store, rerender }) {

@@ -141,7 +141,7 @@ export default function saint({ store, params, rerender }) {
           queue.map((r, i) => {
             const due = amountDue(suitsOrdered({ qty: r.qty, taken: r.taken, status: "waiting" }), st.suit_price);
             const [cls, label] = PAY_BADGE[paymentState(due, r.paid)];
-            return h("button.row-item", { onclick: () => openReservation(r) }, h("div.num", i + 1), h("div.grow", h("div.t", r.person_name), h("div.s", `${r.qty} كسوة · ${r.lastDate ? `آخر استلام ${daysSinceLabel(r.lastDate)}` : "لم يستلم من قبل"}`)), h("span.badge." + cls, label), h("span.chev", "‹"));
+            return h("button.row-item", { onclick: () => openReservation(r) }, h("div.num", i + 1), h("div.grow", h("div.t", r.person_name), h("div.s", `${r.qty} كسوة · ${r.received ? `استلم ${r.received}${r.lastDate ? ` · آخر مرة ${daysSinceLabel(r.lastDate)}` : ""}` : "لم يستلم من قبل"}`)), h("span.badge." + cls, label), h("span.chev", "‹"));
           }),
         )
       : empty("مفيش حجوزات"),

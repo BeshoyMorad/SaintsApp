@@ -1,20 +1,18 @@
 // Who gets the next suit (pure). One suit is handed out at a time.
-// Rule: whoever received a suit the longest time ago goes first. Someone who never received one goes before
-// everybody; ties (same last date, or nobody received yet) go to the earliest reservation, then the given order.
+// Rule (unchanged from the original agreement): whoever received the fewest suits so far goes first;
+// ties go to the earliest reservation, then to the given order.
 
 /**
  * @param candidates [{reservationId, personId, createdAt}] the waiting reservations of one saint
- * @param lastReceived Map(personId -> sortable "last received" key, e.g. "2026-11-20|..."); missing = never
+ * @param received Map(personId -> suits received in the past)
  * @returns the same candidates, first in line first
  */
-export function rankQueue(candidates, lastReceived) {
-  const key = (c) => lastReceived.get(c.personId) ?? "";
+export function rankQueue(candidates, received) {
+  const n = (c) => received.get(c.personId) ?? 0;
   return candidates
     .map((c, i) => ({ c, i }))
     .sort((a, b) => {
-      const ka = key(a.c);
-      const kb = key(b.c);
-      if (ka !== kb) return ka < kb ? -1 : 1;
+      if (n(a.c) !== n(b.c)) return n(a.c) - n(b.c);
       if (a.c.createdAt !== b.c.createdAt) return a.c.createdAt < b.c.createdAt ? -1 : 1;
       return a.i - b.i;
     })

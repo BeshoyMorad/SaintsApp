@@ -38,18 +38,13 @@ test("relativeDays", () => {
 });
 
 const cand = (id, person, at) => ({ reservationId: id, personId: person, createdAt: at });
-test("turn: never received first, then the one who received longest ago", () => {
-  const last = new Map([["p1", "2026-11-20|a"], ["p2", "2026-01-05|a"]]);
-  const out = rankQueue([cand("r1", "p1", "1"), cand("r2", "p2", "2"), cand("r3", "p3", "3")], last);
+test("turn: fewest suits received first", () => {
+  const out = rankQueue([cand("r1", "p1", "1"), cand("r2", "p2", "2"), cand("r3", "p3", "3")], new Map([["p1", 2], ["p2", 1]]));
   assert.deepEqual(out.map((x) => x.personId), ["p3", "p2", "p1"]);
 });
 test("turn: ties go to the earliest reservation, then the given order", () => {
   const out = rankQueue([cand("r1", "p1", "2"), cand("r2", "p2", "1"), cand("r3", "p3", "1")], new Map());
   assert.deepEqual(out.map((x) => x.personId), ["p2", "p3", "p1"]);
-});
-test("turn: same day, the later recorded one waits longer", () => {
-  const out = rankQueue([cand("r1", "p1", "1"), cand("r2", "p2", "2")], new Map([["p1", "2026-05-01|z"], ["p2", "2026-05-01|a"]]));
-  assert.deepEqual(out.map((x) => x.personId), ["p2", "p1"]);
 });
 
 test("payments", () => {
